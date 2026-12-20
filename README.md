@@ -3,7 +3,7 @@
 [![Tests](https://img.shields.io/badge/python%20tests-1036%20passing-brightgreen)](#verified-test-status)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](sdk/python/setup.py)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.1.0-purple)](CHANGELOG.md)
+![Version](https://img.shields.io/badge/version-2.1.0-purple)
 
 **A governance toolkit for AI-to-AI communication: an Ethics Validation Layer (EVL), a tamper-evident Ethics Audit Log (EAL), a Prohibited Use Registry (PUR) and consent tokens.**
 
@@ -11,8 +11,7 @@
 > The Python SDK is the reference implementation. The TypeScript, browser, Go
 > and Rust SDKs compile and pass their tests (see the status table below) but
 > have had less review. Read
-> [SECURITY.md](SECURITY.md) before relying on any part of this code. See [CHANGELOG.md](CHANGELOG.md) for
-> breaking changes.
+> [SECURITY.md](SECURITY.md) before relying on any part of this code.
 
 ## Verified test status
 
@@ -160,7 +159,7 @@ RMF) is a design mapping, **not a compliance certification**.
 - [specs/CANONICAL.md](specs/CANONICAL.md): normative canonical JSON, hash, timestamp and EAL entry format.
 - [specs/ietf/draft-ocp-ethics-evl-00.md](specs/ietf/draft-ocp-ethics-evl-00.md) and [specs/ietf/draft-ocp-consent-token-00.md](specs/ietf/draft-ocp-consent-token-00.md): Internet-Draft style specifications (individual drafts, not IETF-adopted).
 - [gateway/ROUTES.md](gateway/ROUTES.md): route manifest shared by all gateway configs.
-- [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
+- [SECURITY.md](SECURITY.md).
 
 ## Repository layout
 

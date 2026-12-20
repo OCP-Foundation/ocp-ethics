@@ -1,0 +1,303 @@
+{
+  "openapi": "3.0.1",
+  "info": {
+    "title": "OCP Ethics API Gateway",
+    "version": "2.1.0",
+    "description": "AWS API Gateway configuration for OCP Ethics Module. Routes mirror gateway/ROUTES.md. Required stage variables: ocp_node_host (port 8420) and ocp_registry_host (port 8422), both HTTPS backends. Replace the ${...} placeholders in securitySchemes before import. Upstream trust: integrations use a VPC link (connectionType VPC_LINK, private integration to an NLB with a TLS listener) and the stage should present an API Gateway client certificate; see x-ocp-upstream-trust. Request size: see x-ocp-body-limit."
+  },
+  "security": [
+    {
+      "ocp_authorizer": [],
+      "api_key": []
+    }
+  ],
+  "x-amazon-apigateway-request-validators": {
+    "all": {
+      "validateRequestBody": true,
+      "validateRequestParameters": true
+    }
+  },
+  "x-amazon-apigateway-request-validator": "all",
+  "x-ocp-throttling": {
+    "note": "Applied through the stage/usage plan (apply with aws apigateway update-stage / create-usage-plan); import ignores it.",
+    "stage_default_route_throttle": {
+      "rateLimit": 100,
+      "burstLimit": 200
+    },
+    "usage_plan": {
+      "name": "ocp-standard",
+      "throttle": {
+        "rateLimit": 50,
+        "burstLimit": 100
+      },
+      "quota": {
+        "limit": 100000,
+        "period": "MONTH"
+      }
+    }
+  },
+  "paths": {
+    "/ocp/v1/messages": {
+      "post": {
+        "operationId": "post_ocp_v1_messages",
+        "security": [
+          {
+            "ocp_authorizer": [],
+            "api_key": []
+          }
+        ],
+        "x-amazon-apigateway-request-validator": "all",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "429": {
+            "description": "Throttled"
+          }
+        },
+        "x-amazon-apigateway-integration": {
+          "type": "http_proxy",
+          "httpMethod": "POST",
+          "uri": "https://${stageVariables.ocp_node_host}:8420/ocp/v1/messages",
+          "connectionType": "VPC_LINK",
+          "connectionId": "${stageVariables.vpc_link_id}",
+          "passthroughBehavior": "never",
+          "timeoutInMillis": 29000,
+          "requestParameters": {
+            "integration.request.header.X-OCP-Gateway": "'aws-apigw'",
+            "integration.request.header.X-OCP-Protocol": "'ocp/1.0'",
+            "integration.request.header.X-OCP-Tenant-ID": "context.authorizer.tenant_id"
+          },
+          "tlsConfig": {
+            "insecureSkipVerification": false
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OcpRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ocp/v1/bonds": {
+      "post": {
+        "operationId": "post_ocp_v1_bonds",
+        "security": [
+          {
+            "ocp_authorizer": [],
+            "api_key": []
+          }
+        ],
+        "x-amazon-apigateway-request-validator": "all",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "429": {
+            "description": "Throttled"
+          }
+        },
+        "x-amazon-apigateway-integration": {
+          "type": "http_proxy",
+          "httpMethod": "POST",
+          "uri": "https://${stageVariables.ocp_node_host}:8420/ocp/v1/bonds",
+          "connectionType": "VPC_LINK",
+          "connectionId": "${stageVariables.vpc_link_id}",
+          "passthroughBehavior": "never",
+          "timeoutInMillis": 29000,
+          "requestParameters": {
+            "integration.request.header.X-OCP-Gateway": "'aws-apigw'",
+            "integration.request.header.X-OCP-Protocol": "'ocp/1.0'",
+            "integration.request.header.X-OCP-Tenant-ID": "context.authorizer.tenant_id"
+          },
+          "tlsConfig": {
+            "insecureSkipVerification": false
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OcpRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ocp/v1/registry/discover": {
+      "post": {
+        "operationId": "post_ocp_v1_registry_discover",
+        "security": [
+          {
+            "ocp_authorizer": [],
+            "api_key": []
+          }
+        ],
+        "x-amazon-apigateway-request-validator": "all",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "429": {
+            "description": "Throttled"
+          }
+        },
+        "x-amazon-apigateway-integration": {
+          "type": "http_proxy",
+          "httpMethod": "POST",
+          "uri": "https://${stageVariables.ocp_registry_host}:8422/ocp/v1/registry/discover",
+          "connectionType": "VPC_LINK",
+          "connectionId": "${stageVariables.vpc_link_id}",
+          "passthroughBehavior": "never",
+          "timeoutInMillis": 29000,
+          "requestParameters": {
+            "integration.request.header.X-OCP-Gateway": "'aws-apigw'",
+            "integration.request.header.X-OCP-Protocol": "'ocp/1.0'",
+            "integration.request.header.X-OCP-Tenant-ID": "context.authorizer.tenant_id"
+          },
+          "tlsConfig": {
+            "insecureSkipVerification": false
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OcpRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ocp/v1/ethics/status": {
+      "get": {
+        "operationId": "get_ocp_v1_ethics_status",
+        "security": [
+          {
+            "ocp_authorizer": [],
+            "api_key": []
+          }
+        ],
+        "x-amazon-apigateway-request-validator": "all",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "429": {
+            "description": "Throttled"
+          }
+        },
+        "x-amazon-apigateway-integration": {
+          "type": "http_proxy",
+          "httpMethod": "GET",
+          "uri": "https://${stageVariables.ocp_registry_host}:8422/ocp/v1/ethics/status",
+          "connectionType": "VPC_LINK",
+          "connectionId": "${stageVariables.vpc_link_id}",
+          "passthroughBehavior": "never",
+          "timeoutInMillis": 29000,
+          "requestParameters": {
+            "integration.request.header.X-OCP-Gateway": "'aws-apigw'",
+            "integration.request.header.X-OCP-Protocol": "'ocp/1.0'",
+            "integration.request.header.X-OCP-Tenant-ID": "context.authorizer.tenant_id"
+          },
+          "tlsConfig": {
+            "insecureSkipVerification": false
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ocp_authorizer": {
+        "type": "apiKey",
+        "name": "Authorization",
+        "in": "header",
+        "x-amazon-apigateway-authtype": "custom",
+        "x-amazon-apigateway-authorizer": {
+          "type": "request",
+          "identitySource": "method.request.header.Authorization",
+          "authorizerUri": "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:ocp-jwt-authorizer/invocations",
+          "authorizerResultTtlInSeconds": 60
+        }
+      },
+      "api_key": {
+        "type": "apiKey",
+        "name": "x-api-key",
+        "in": "header"
+      }
+    },
+    "schemas": {
+      "OcpRequest": {
+        "type": "object",
+        "maxProperties": 64,
+        "additionalProperties": true
+      }
+    }
+  },
+  "x-ocp-body-limit": {
+    "enforced_by_this_config": false,
+    "note": "API Gateway cannot enforce a 1 MiB request size: its hard payload limit is 10 MB and a model/request validator cannot cap body bytes (maxLength applies only to individual string properties; the OcpRequest model only caps property count). The 1 MiB limit therefore MUST be enforced by the upstream services (or by an AWS WAF size-constraint rule, which only inspects the first 8-64 KB of the body, so it is not a full limit). Envoy and Kong enforce 1 MiB; AWS does not."
+  },
+  "x-ocp-upstream-trust": {
+    "note": "Upstreams must be able to trust X-OCP-Tenant-ID. Mechanisms: (1) private integration through a VPC link (set stage variable vpc_link_id) so upstreams are not internet reachable; (2) an API Gateway client certificate on the stage (aws apigateway generate-client-certificate; update-stage --patch-operations op=replace,path=/clientCertificateId,value=<id>) that the upstream verifies. Upstream services MUST reject requests that do not arrive over the VPC link / without that client certificate or without X-OCP-Tenant-ID. This import file cannot enforce the upstream side.",
+    "required_stage_variables": [
+      "ocp_node_host",
+      "ocp_registry_host",
+      "vpc_link_id"
+    ],
+    "vpc_link": {
+      "placeholder_target_nlb_arn": "arn:aws:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:loadbalancer/net/REPLACE_ME/REPLACE_ME",
+      "connectionId_stage_variable": "vpc_link_id"
+    }
+  },
+  "x-ocp-authorizer-cache": {
+    "ttl_seconds": 60,
+    "note": "TTL 60 s: a revoked/expired token or changed tenant stays accepted for up to 60 s per identity source (cache is keyed on the Authorization header). Lower = faster revocation, more Lambda invocations. The Lambda must itself verify iss, aud and exp."
+  }
+}

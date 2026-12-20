@@ -1,0 +1,24 @@
+# Dependencies / build output
+node_modules/
+dist/
+.test-dist/
+target/
+*.egg-info/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Rust: library crate(s) here, so Cargo.lock is not committed
+# (re-add an exception such as "!path/to/binary/Cargo.lock" if a binary crate is added)
+Cargo.lock
+
+# Go
+go.work
+go.work.sum
+
+# Editors / OS
+.idea/
+.vscode/
+desktop.ini

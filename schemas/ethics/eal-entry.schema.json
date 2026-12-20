@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencognitionprotocol.org/schemas/ethics/eal-entry.schema.json",
+  "title": "OCP Ethics Audit Log Entry",
+  "description": "Ref: Ethics Bible \u00a736, Appendix E; specs/CANONICAL.md. Members with a null value are omitted from the canonical form.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eal_id",
+    "prev_hash",
+    "timestamp",
+    "message_id",
+    "evl_result",
+    "node_id",
+    "signature"
+  ],
+  "properties": {
+    "eal_id": {
+      "type": "string",
+      "pattern": "^eal-.+"
+    },
+    "prev_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Hash of the previous entry; 64 zeros for the genesis entry."
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+      "description": "UTC, millisecond precision, trailing Z (CANONICAL.md section 4)."
+    },
+    "message_id": {
+      "type": "string"
+    },
+    "message_type": {
+      "type": "string"
+    },
+    "sender": {
+      "type": "string"
+    },
+    "receiver": {
+      "type": "string"
+    },
+    "evl_checks_performed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "evl_result": {
+      "type": "string",
+      "enum": [
+        "PASS",
+        "REJECT"
+      ]
+    },
+    "evl_code": {
+      "type": "string",
+      "pattern": "^EVL-0\\d\\d$"
+    },
+    "evl_reason": {
+      "type": "string"
+    },
+    "remediation_hint": {
+      "type": "string"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "node_id": {
+      "type": "string"
+    },
+    "cascade_event": {
+      "type": "object"
+    },
+    "sanctions_check": {
+      "type": "object"
+    },
+    "power_dynamics_flag": {
+      "type": "boolean"
+    },
+    "notification_required": {
+      "type": "boolean"
+    },
+    "generation_count_observed": {
+      "type": "integer"
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Signature over canonical_json of the entry without this member. Required: an unsigned entry is not a valid audit record."
+    }
+  }
+}

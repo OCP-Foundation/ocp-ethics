@@ -1,0 +1,202 @@
+# Kong API Gateway configuration for OCP Ethics (declarative, DB-less)
+# Enhancement #10: Enterprise gateway support
+# Routes, ports and services: see gateway/ROUTES.md (keep in sync).
+#
+# Deployment notes:
+#   * kong.conf: proxy_listen = 0.0.0.0:8443 ssl  (certificate via ssl_cert / ssl_cert_key)
+#   * rate-limiting uses policy "redis" so limits are shared across Kong nodes; set the
+#     redis host below accordingly. policy "local" would give each node its own counters.
+#   * Values to supply at deploy time (hosts, CORS origin, certificates, keys): see
+#     "Values to supply at deploy time" in gateway/ROUTES.md. No private key lives in this file.
+#
+# What is and is not OSS Kong here (no Enterprise-only plugins are used):
+#   * The OSS "jwt" plugin verifies the signature and, via claims_to_verify, "exp"
+#     (and "nbf"); maximum_expiration caps token lifetime. It has NO audience check and
+#     no clock-skew setting. openid-connect and jwt-signer are Enterprise-only, so the
+#     "aud" check is done by the OSS "post-function" (serverless-functions) plugin below,
+#     which runs after jwt in the access phase and rejects any token whose aud does not
+#     contain "ocp-gateway" (401). It needs, in kong.conf:
+#         untrusted_lua_sandbox_requires = kong.plugins.jwt.jwt_parser
+#     This Lua check is NOT covered by the Python config-lint tests beyond a text check;
+#     test it against your Kong version before relying on it.
+#   * Rate limiting is fail-closed (fault_tolerant: false): if Redis is unreachable
+#     requests are rejected with 500 rather than served unlimited.
+#   * UPSTREAM TRUST: each service presents an mTLS client certificate
+#     (client_certificate) and verifies the upstream against ca_certificates
+#     (tls_verify: true). Upstream services MUST require and verify that client
+#     certificate and MUST REJECT requests lacking it, otherwise X-OCP-Tenant-ID
+#     can be forged by anyone able to reach the upstream. Replace the PEM placeholders.
+
+_format_version: "3.0"
+
+services:
+  - name: ocp-node
+    protocol: https
+    host: ocp-node
+    port: 8420
+    path: /
+    connect_timeout: 5000
+    read_timeout: 30000
+    write_timeout: 30000
+    tls_verify: true
+    tls_verify_depth: 1
+    client_certificate: 7d1c8b0e-52a4-4f0e-9d1a-0f3b6c2a9e11   # gateway -> upstream mTLS credential
+    ca_certificates:
+      - 3a5f7c2e-91b4-4d6a-8c0e-2b7d4f9a1c55                    # CA that signed the upstream cert
+    routes:
+      - name: ocp-messages
+        paths: ["~/ocp/v1/messages$"]
+        methods: ["POST"]
+        strip_path: false
+        protocols: ["https"]
+      - name: ocp-bonds
+        paths: ["~/ocp/v1/bonds$"]
+        methods: ["POST"]
+        strip_path: false
+        protocols: ["https"]
+
+  - name: ocp-registry
+    protocol: https
+    host: ocp-registry
+    port: 8422
+    path: /
+    connect_timeout: 5000
+    read_timeout: 30000
+    write_timeout: 30000
+    tls_verify: true
+    tls_verify_depth: 1
+    client_certificate: 7d1c8b0e-52a4-4f0e-9d1a-0f3b6c2a9e11   # gateway -> upstream mTLS credential
+    ca_certificates:
+      - 3a5f7c2e-91b4-4d6a-8c0e-2b7d4f9a1c55                    # CA that signed the upstream cert
+    routes:
+      - name: ocp-registry-discover
+        paths: ["~/ocp/v1/registry/discover$"]
+        methods: ["POST"]
+        strip_path: false
+        protocols: ["https"]
+      - name: ocp-ethics-status
+        paths: ["~/ocp/v1/ethics/status$"]
+        methods: ["GET"]
+        strip_path: false
+        protocols: ["https"]
+
+# Gateway -> upstream mTLS credential. The certificate and private key are NOT stored here:
+# Kong reads them from environment variables through its env vault. Set, before starting Kong:
+#   export OCP_GATEWAY_CLIENT_CERT='-----BEGIN CERTIFICATE----- ... -----END CERTIFICATE-----'
+#   export OCP_GATEWAY_CLIENT_KEY='-----BEGIN PRIVATE KEY----- ... -----END PRIVATE KEY-----'
+# Verify the references resolve with:  kong vault get env/ocp-gateway-client-key
+certificates:
+  - id: 7d1c8b0e-52a4-4f0e-9d1a-0f3b6c2a9e11
+    cert: '{vault://env/ocp-gateway-client-cert}'
+    key: '{vault://env/ocp-gateway-client-key}'
+
+# The upstream CA certificate is public, not a secret: paste its PEM below.
+ca_certificates:
+  - id: 3a5f7c2e-91b4-4d6a-8c0e-2b7d4f9a1c55
+    cert: |
+      -----BEGIN CERTIFICATE-----
+      REPLACE_WITH_UPSTREAM_CA_CERT
+      -----END CERTIFICATE-----
+
+consumers:
+  - username: ocp-tenant-example
+    custom_id: tenant-example      # becomes the tenant id; clients cannot choose it
+    jwt_secrets:
+      - key: "https://idp.example.org/"   # must equal the token "iss" claim
+        algorithm: RS256
+        rsa_public_key: |
+          -----BEGIN PUBLIC KEY-----
+          REPLACE_WITH_IDP_PUBLIC_KEY
+          -----END PUBLIC KEY-----
+    acls:
+      - group: ocp-clients
+
+plugins:
+  # Authentication: JWT, then group authorisation.
+  - name: jwt
+    config:
+      key_claim_name: iss
+      claims_to_verify: ["exp"]     # OSS jwt supports exp / nbf only (no aud)
+      maximum_expiration: 3600      # reject tokens whose exp is > 1 h away (needs exp verified)
+  # Audience check (OSS has no aud option in jwt): runs after jwt (post-function priority
+  # is lower), fails closed on a missing token, missing aud or aud mismatch.
+  - name: post-function
+    config:
+      access:
+        - |
+          local expected = "ocp-gateway"
+          local token = kong.ctx.shared.authenticated_jwt_token
+          if type(token) ~= "string" then
+            return kong.response.exit(401, { message = "Unauthorized" })
+          end
+          local parser = require "kong.plugins.jwt.jwt_parser"
+          local jwt, err = parser:new(token)
+          local aud = jwt and jwt.claims and jwt.claims.aud
+          local ok = false
+          if type(aud) == "string" then
+            ok = (aud == expected)
+          elseif type(aud) == "table" then
+            for _, a in ipairs(aud) do
+              if a == expected then ok = true end
+            end
+          end
+          if not ok then
+            return kong.response.exit(401, { message = "Invalid audience" })
+          end
+  - name: acl
+    config:
+      allow: ["ocp-clients"]
+      hide_groups_header: true
+
+  - name: request-size-limiting
+    config:
+      allowed_payload_size: 1
+      size_unit: megabytes
+      require_content_length: false
+
+  # Rate limit per authenticated consumer; "redis" policy shares counters across nodes.
+  - name: rate-limiting
+    config:
+      minute: 1000
+      limit_by: consumer
+      policy: redis
+      redis:
+        host: redis
+        port: 6379
+        ssl: true
+        timeout: 2000
+      fault_tolerant: false   # fail closed if Redis is down
+      # (header_name is ignored with limit_by: consumer, so it is not set; Kong emits
+      # X-RateLimit-Limit-Minute / X-RateLimit-Remaining-Minute / RateLimit-* itself)
+
+  # Explicit origin; credentials are NOT enabled and there is no wildcard.
+  - name: cors
+    config:
+      origins: ["https://app.example.org"]
+      methods: ["GET", "POST"]
+      headers: ["Content-Type", "Authorization", "X-OCP-Request-ID", "X-OCP-Protocol"]
+      exposed_headers: ["X-RateLimit-Limit-Minute", "X-RateLimit-Remaining-Minute", "Retry-After"]
+      credentials: false
+      max_age: 3600
+
+  # Remove client-supplied values first, then add trusted ones (Kong runs remove before add).
+  # The tenant comes from the authenticated consumer's custom_id (X-Consumer-Custom-ID is set
+  # by Kong's auth layer, overwriting anything the client sent).
+  - name: request-transformer
+    config:
+      remove:
+        headers: ["X-OCP-Gateway", "X-OCP-Tenant-ID"]
+      add:
+        headers:
+          - "X-OCP-Gateway: kong"
+          - "X-OCP-Protocol: ocp/1.0"
+          - "X-OCP-Tenant-ID: $(headers['x-consumer-custom-id'])"
+
+  # Kong already emits X-Kong-Proxy-Latency / X-Kong-Upstream-Latency; there is no
+  # latency template variable, so only a static header is added here.
+  - name: response-transformer
+    config:
+      remove:
+        headers: ["X-OCP-Tenant-ID"]
+      add:
+        headers: ["X-OCP-Gateway-Handled: kong"]

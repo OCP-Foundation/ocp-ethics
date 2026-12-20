@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencognitionprotocol.org/schemas/ethics/pur-entry.schema.json",
+  "title": "OCP Prohibited Use Registry Entry",
+  "description": "Ref: Ethics Bible \u00a75, Appendix C. The signature covers canonical_json of the signed members (see ProhibitedUsePattern.signing_bytes).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "pur_id",
+    "version",
+    "category",
+    "evl_code",
+    "pattern",
+    "severity",
+    "issued_by",
+    "signature"
+  ],
+  "properties": {
+    "pur_id": {
+      "type": "string",
+      "pattern": "^pur-.+"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "category": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evl_code": {
+      "type": "string",
+      "pattern": "^EVL-0\\d\\d$"
+    },
+    "description": {
+      "type": "string"
+    },
+    "pattern": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "cross_correlation",
+            "coordinated_signal",
+            "domain_without_consent",
+            "parallel_aligned_tasks",
+            "provenance_anomaly",
+            "lethal_capability_check",
+            "behavioral_aggregation",
+            "synthetic_consensus_broadcast",
+            "minor_targeting",
+            "behavioral_scoring"
+          ]
+        }
+      }
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "block",
+        "warn"
+      ]
+    },
+    "remediation": {
+      "type": "string"
+    },
+    "issued_by": {
+      "type": "string",
+      "minLength": 1
+    },
+    "issued_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "supersedes": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

@@ -1,0 +1,176 @@
+{
+ "consent_token": {
+  "token_id": "ct-1",
+  "scope": "healthcare",
+  "basis": "irb_approval",
+  "reference": "IRB-\u00e91",
+  "issued_at": "2026-11-05T12:00:00.000Z",
+  "expires_at": "2027-11-05T12:00:00Z",
+  "issuer": "did:ocp:testnet:eab",
+  "revocable": true,
+  "signature": "sig",
+  "subject_count": 5,
+  "k_value": 60,
+  "subject": "subj-1",
+  "audience": "did:ocp:testnet:b"
+ },
+ "consent_signing_json": "{\"audience\":\"did:ocp:testnet:b\",\"basis\":\"irb_approval\",\"expires_at\":\"2027-11-05T12:00:00Z\",\"issued_at\":\"2026-11-05T12:00:00.000Z\",\"issuer\":\"did:ocp:testnet:eab\",\"k_value\":60,\"reference\":\"IRB-\\u00e91\",\"revocable\":true,\"scope\":\"healthcare\",\"subject\":\"subj-1\",\"subject_count\":5,\"token_id\":\"ct-1\"}",
+ "consent_hash": "806317526e6d68c6fa17ea607c0e44d23fdd45e0bfb45645433763d5a7bba70d",
+ "pur": {
+  "entry": {
+   "purId": "pur-100",
+   "version": 2,
+   "category": "x",
+   "evlCode": "EVL-002",
+   "description": "d \u00e9",
+   "pattern": {
+    "type": "lethal_capability_check",
+    "capabilities": [
+     "cap:custom:*:x"
+    ]
+   },
+   "severity": "warn",
+   "remediation": "r",
+   "issuedBy": "did:ocp:testnet:eab",
+   "signature": "s"
+  },
+  "signing_json": "{\"category\":\"x\",\"description\":\"d \\u00e9\",\"evl_code\":\"EVL-002\",\"issued_by\":\"did:ocp:testnet:eab\",\"pattern\":{\"capabilities\":[\"cap:custom:*:x\"],\"type\":\"lethal_capability_check\"},\"pur_id\":\"pur-100\",\"remediation\":\"r\",\"severity\":\"warn\",\"version\":2}"
+ },
+ "approval": {
+  "approver_id": "human-1",
+  "approved_at": "2026-11-05T12:00:00.000Z",
+  "method": "mfa",
+  "message_id": "m1",
+  "task_hash": "fb45f716144af00a239e7cae0aa5c61d856dbf6b8cfcb307c144c980f2bef362",
+  "signature": "zz"
+ },
+ "approval_signing_json": "{\"approved_at\":\"2026-11-05T12:00:00.000Z\",\"approver_id\":\"human-1\",\"message_id\":\"m1\",\"task_hash\":\"fb45f716144af00a239e7cae0aa5c61d856dbf6b8cfcb307c144c980f2bef362\"}",
+ "task_message": {
+  "message_type": "task_request",
+  "payload": {
+   "a": [
+    1,
+    2,
+    {
+     "b": "\u00e9\ud83d\ude00"
+    }
+   ],
+   "z": null,
+   "t": true
+  }
+ },
+ "task_hash": "fb45f716144af00a239e7cae0aa5c61d856dbf6b8cfcb307c144c980f2bef362",
+ "pkce": {
+  "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+  "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+ },
+ "selective": {
+  "disclosed": {
+   "conclusions": "ok \u00e9",
+   "confidence": 3,
+   "extra": {
+    "b": 1,
+    "a": [
+     null,
+     true
+    ]
+   },
+   "k5": "x",
+   "\ud83d\ude00": 1
+  },
+  "commitmentHash": "21957813bebbda261a39845e608cc35678d21097c5fe25ad0ae0962ec10f03d2",
+  "redactedCount": 2,
+  "policy": "custom",
+  "salts": {
+   "conclusions": "b756e0ff7ff73c6d8034339593ae8e66",
+   "confidence": "74fb2eae2694ea996eac504f23e557b5",
+   "extra": "20f925755620b04fa97a8873d244b7dd",
+   "k5": "4fa03c0e22e436d2fa2ae6b10c741e76",
+   "\ud83d\ude00": "33c8c88fe62b654d22d1fdedd4e2ee5c"
+  },
+  "proofs": {
+   "conclusions": {
+    "index": 0,
+    "path": [
+     [
+      "R",
+      "4240bcb248bd2905a8a7baa98404e528b2fc59b761185856b253c856455b0840"
+     ],
+     [
+      "R",
+      "6d31701ff42f592dd71a5b30de3cc42c7b992dda1d6d054b54e4fb87803d1e4f"
+     ],
+     [
+      "R",
+      "58c20acaeec4724dccbff67aeff4623e30c1025d83675ec58020e639e2ffd520"
+     ]
+    ]
+   },
+   "confidence": {
+    "index": 1,
+    "path": [
+     [
+      "L",
+      "2122cd662a509fd3b4ee8b28d80ebbe4e7ff5279dda9886490e4205421d5f842"
+     ],
+     [
+      "R",
+      "6d31701ff42f592dd71a5b30de3cc42c7b992dda1d6d054b54e4fb87803d1e4f"
+     ],
+     [
+      "R",
+      "58c20acaeec4724dccbff67aeff4623e30c1025d83675ec58020e639e2ffd520"
+     ]
+    ]
+   },
+   "extra": {
+    "index": 2,
+    "path": [
+     [
+      "R",
+      "fb8fb437e32101662fb7d34af52728bab198641f0443641c9e692b2a28376cf0"
+     ],
+     [
+      "L",
+      "5ba018774557397f268f0570916aba2ff42a52c41f7f6f970e6b2debd9c44183"
+     ],
+     [
+      "R",
+      "58c20acaeec4724dccbff67aeff4623e30c1025d83675ec58020e639e2ffd520"
+     ]
+    ]
+   },
+   "k5": {
+    "index": 3,
+    "path": [
+     [
+      "L",
+      "c310bd4faea5a655af756f32283a64f33ce24d6409fab58d4e9c5a7fd73549bc"
+     ],
+     [
+      "L",
+      "5ba018774557397f268f0570916aba2ff42a52c41f7f6f970e6b2debd9c44183"
+     ],
+     [
+      "R",
+      "58c20acaeec4724dccbff67aeff4623e30c1025d83675ec58020e639e2ffd520"
+     ]
+    ]
+   },
+   "\ud83d\ude00": {
+    "index": 6,
+    "path": [
+     [
+      "L",
+      "1507e978373b05737eec1820a5c7902656e5fcaf2170835c0208cb721f58ff55"
+     ],
+     [
+      "L",
+      "e5efe9b1459a6a1aee177aaa0cf72ec88239125a7eafc452af28533029bf0440"
+     ]
+    ]
+   }
+  },
+  "leafCount": 7
+ }
+}

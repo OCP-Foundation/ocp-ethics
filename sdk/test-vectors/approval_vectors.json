@@ -1,0 +1,121 @@
+{
+  "spec": "specs/CANONICAL.md section 9 (Human approval binding)",
+  "key": {
+    "algorithm": "ed25519",
+    "seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "public_key_hex": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+    "approver_id": "op-001"
+  },
+  "message": {
+    "message_id": "msg-vector-0001",
+    "message_type": "task_request",
+    "payload": {
+      "constraints": {
+        "required_capabilities": [
+          "cap:robotics:control"
+        ],
+        "ethics": {
+          "autonomous_execution": true
+        }
+      },
+      "note": "caf\u00e9 \ud83d\ude00",
+      "steps": 3,
+      "dropped": null
+    }
+  },
+  "sender_agent_id": "did:ocp:testnet:agent-sender01",
+  "task_hash_input_canonical_json": "{\"message_type\":\"task_request\",\"payload\":{\"constraints\":{\"ethics\":{\"autonomous_execution\":true},\"required_capabilities\":[\"cap:robotics:control\"]},\"note\":\"caf\\u00e9 \\ud83d\\ude00\",\"steps\":3}}",
+  "task_hash": "66e7bc0f05cad311db80dd546466a370e9b348e729c3a60d346d01f1aba2f311",
+  "approval": {
+    "approver_id": "op-001",
+    "approved_at": "2026-11-05T12:00:00.000Z",
+    "method": "mfa_confirmed",
+    "scope": "task-001",
+    "message_id": "msg-vector-0001",
+    "task_hash": "66e7bc0f05cad311db80dd546466a370e9b348e729c3a60d346d01f1aba2f311",
+    "signature": "d76c5bf26c659360c6e7a3d5edb2f45bbcec45ce7065bad892c490f141da710534cf9a6c6d9c82c6a09781f1167259593fba7408b5ea68ad6c34e56e412f910e"
+  },
+  "signing_bytes_ascii": "{\"approved_at\":\"2026-11-05T12:00:00.000Z\",\"approver_id\":\"op-001\",\"message_id\":\"msg-vector-0001\",\"task_hash\":\"66e7bc0f05cad311db80dd546466a370e9b348e729c3a60d346d01f1aba2f311\"}",
+  "signing_bytes_hex": "7b22617070726f7665645f6174223a22323032362d31312d30355431323a30303a30302e3030305a222c22617070726f7665725f6964223a226f702d303031222c226d6573736167655f6964223a226d73672d766563746f722d30303031222c227461736b5f68617368223a2236366537626330663035636164333131646238306464353436343636613337306539623334386537323963336136306433343664303166316162613266333131227d",
+  "signature_hex": "d76c5bf26c659360c6e7a3d5edb2f45bbcec45ce7065bad892c490f141da710534cf9a6c6d9c82c6a09781f1167259593fba7408b5ea68ad6c34e56e412f910e",
+  "replay_key_hex": "f4add7b78ba8c6f9112aabe8b56c6ff5fae0e879ee1b4d768251fa7b82b2edf5",
+  "changed_payload_task_hash": "6d015712b48665e9c5c0b938fe10b56e437a9948c4bdc01c508a30ba34bf2731",
+  "reject_cases": [
+    {
+      "name": "wrong_message_id",
+      "approval": {
+        "approver_id": "op-001",
+        "approved_at": "2026-11-05T12:00:00.000Z",
+        "method": "mfa_confirmed",
+        "scope": "task-001",
+        "message_id": "msg-other",
+        "task_hash": "66e7bc0f05cad311db80dd546466a370e9b348e729c3a60d346d01f1aba2f311",
+        "signature": "05b870dbc6b052dab8784f54131c41395453c457ae580ab1c7f474f82c0a4e6de43cf46d76223690f5bd33c4529c15093e3f0f3ea56e90ca3cc8685367b2f807"
+      },
+      "reason_contains": "different message"
+    },
+    {
+      "name": "wrong_task_hash",
+      "approval": {
+        "approver_id": "op-001",
+        "approved_at": "2026-11-05T12:00:00.000Z",
+        "method": "mfa_confirmed",
+        "scope": "task-001",
+        "message_id": "msg-vector-0001",
+        "task_hash": "abababababababababababababababababababababababababababababababab",
+        "signature": "dd3e073d2aa36114bc3e1ea84cab430521816d923275ced24d4043ef766cba0e457e426d2d81ae7a9f5f50e840786333eec4a8c4b0a0f4c32f5b726cf1c1340b"
+      },
+      "reason_contains": "different task"
+    },
+    {
+      "name": "missing_task_hash",
+      "approval": {
+        "approver_id": "op-001",
+        "approved_at": "2026-11-05T12:00:00.000Z",
+        "method": "mfa_confirmed",
+        "scope": "task-001",
+        "message_id": "msg-vector-0001",
+        "signature": "d76c5bf26c659360c6e7a3d5edb2f45bbcec45ce7065bad892c490f141da710534cf9a6c6d9c82c6a09781f1167259593fba7408b5ea68ad6c34e56e412f910e"
+      },
+      "reason_contains": "both message_id and task_hash"
+    },
+    {
+      "name": "missing_message_id",
+      "approval": {
+        "approver_id": "op-001",
+        "approved_at": "2026-11-05T12:00:00.000Z",
+        "method": "mfa_confirmed",
+        "scope": "task-001",
+        "task_hash": "66e7bc0f05cad311db80dd546466a370e9b348e729c3a60d346d01f1aba2f311",
+        "signature": "d76c5bf26c659360c6e7a3d5edb2f45bbcec45ce7065bad892c490f141da710534cf9a6c6d9c82c6a09781f1167259593fba7408b5ea68ad6c34e56e412f910e"
+      },
+      "reason_contains": "both message_id and task_hash"
+    },
+    {
+      "name": "self_approval",
+      "approval": {
+        "approver_id": "did:ocp:testnet:agent-sender01",
+        "approved_at": "2026-11-05T12:00:00.000Z",
+        "method": "mfa_confirmed",
+        "scope": "task-001",
+        "message_id": "msg-vector-0001",
+        "task_hash": "66e7bc0f05cad311db80dd546466a370e9b348e729c3a60d346d01f1aba2f311",
+        "signature": "d6bc88a369e4c3a47867d14ffaa0dbad7d36d0cddeff63dab80700c39fd41e15532864e951475bb8cb18e217a3b4b5dd69442ae342523b239063effa40559202"
+      },
+      "reason_contains": "must differ"
+    },
+    {
+      "name": "bad_signature",
+      "approval": {
+        "approver_id": "op-001",
+        "approved_at": "2026-11-05T12:00:00.000Z",
+        "method": "mfa_confirmed",
+        "scope": "task-001",
+        "message_id": "msg-vector-0001",
+        "task_hash": "66e7bc0f05cad311db80dd546466a370e9b348e729c3a60d346d01f1aba2f311",
+        "signature": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "reason_contains": "signature invalid"
+    }
+  ]
+}

@@ -1,0 +1,118 @@
+{
+  "spec": "specs/CANONICAL.md section 8 (Tag normalisation)",
+  "strip_set_codepoints": [
+    32,
+    9,
+    10,
+    13,
+    12,
+    11
+  ],
+  "vectors": [
+    {
+      "input": "healthcare",
+      "normalized": "healthcare"
+    },
+    {
+      "input": "  Healthcare  ",
+      "normalized": "healthcare"
+    },
+    {
+      "input": "HEALTHCARE.Oncology",
+      "normalized": "healthcare.oncology"
+    },
+    {
+      "input": " \t\n\r\f\u000bhealthcare\u000b\f\r\n\t ",
+      "normalized": "healthcare"
+    },
+    {
+      "input": "health care",
+      "normalized": "health care"
+    },
+    {
+      "input": "\u001chealthcare\u001d",
+      "normalized": "\u001chealthcare\u001d"
+    },
+    {
+      "input": "\u001ehealthcare\u001f",
+      "normalized": "\u001ehealthcare\u001f"
+    },
+    {
+      "input": "\u0000healthcare",
+      "normalized": "\u0000healthcare"
+    },
+    {
+      "input": "\u00a0healthcare\u00a0",
+      "normalized": "\u00a0healthcare\u00a0"
+    },
+    {
+      "input": "\u0085healthcare\u0085",
+      "normalized": "\u0085healthcare\u0085"
+    },
+    {
+      "input": "\u2003healthcare\u2003",
+      "normalized": "\u2003healthcare\u2003"
+    },
+    {
+      "input": "\u3000healthcare",
+      "normalized": "\u3000healthcare"
+    },
+    {
+      "input": "\ufeffhealthcare",
+      "normalized": "\ufeffhealthcare"
+    },
+    {
+      "input": "",
+      "normalized": ""
+    },
+    {
+      "input": "   ",
+      "normalized": ""
+    },
+    {
+      "input": "\u001c",
+      "normalized": "\u001c"
+    },
+    {
+      "input": "CAF\u00c9",
+      "normalized": "caf\u00e9"
+    },
+    {
+      "input": "\u0130stanbul",
+      "normalized": "i\u0307stanbul"
+    },
+    {
+      "input": "\u0391\u03a3",
+      "normalized": "\u03b1\u03c2"
+    },
+    {
+      "input": "\u00dfeta",
+      "normalized": "\u00dfeta"
+    },
+    {
+      "input": "\u212a",
+      "normalized": "k"
+    },
+    {
+      "input": "\ud83d\ude00 OK",
+      "normalized": "\ud83d\ude00 ok"
+    }
+  ],
+  "non_string_inputs_normalize_to_empty": true,
+  "tag_list_vectors": [
+    {
+      "input": [
+        " A ",
+        "a",
+        "",
+        "B\t",
+        "\u001ca"
+      ],
+      "normalized": [
+        "a",
+        "b",
+        "\u001ca"
+      ]
+    }
+  ]
+}

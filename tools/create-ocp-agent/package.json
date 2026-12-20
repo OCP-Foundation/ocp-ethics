@@ -1,0 +1,12 @@
+{
+  "name": "create-ocp-agent",
+  "version": "2.1.0",
+  "description": "Scaffold an OCP agent in under 5 minutes",
+  "bin": {
+    "create-ocp-agent": "./index.js"
+  },
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test"
+  }
+}

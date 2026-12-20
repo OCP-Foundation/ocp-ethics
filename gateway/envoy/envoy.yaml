@@ -1,0 +1,247 @@
+# Envoy proxy configuration for OCP Ethics
+# Enhancement #10: Enterprise gateway support
+# Routes, ports and services: see gateway/ROUTES.md (keep in sync).
+#
+# Placeholders to replace before deploy: domains, TLS file paths, JWT issuer,
+# audience and JWKS host (idp.example.org).
+#
+# UPSTREAM TRUST (X-OCP-Tenant-ID): the tenant header is only trustworthy if the
+# upstream knows the request really came from this gateway. The ocp_node_cluster and
+# ocp_registry_cluster present an mTLS CLIENT CERTIFICATE
+# (/etc/envoy/upstream-tls/client.crt|key). Upstream services MUST require and verify
+# that client certificate (issued by a CA only the gateway holds) and MUST REJECT any
+# request that lacks it (or lacks X-OCP-Tenant-ID); otherwise anyone who can reach the
+# upstream port can forge a tenant. This file cannot enforce that on the upstream side.
+#
+# RATE LIMIT: envoy.filters.http.local_ratelimit below is PER ENVOY INSTANCE and is a
+# single shared bucket (not per tenant, not shared across replicas). Envoy's local rate
+# limiter only supports per-key buckets for statically listed descriptor values, so a
+# dynamic per-tenant limit is NOT configured here. For per-tenant limits use the global
+# envoy.filters.http.ratelimit filter (failure_mode_deny: true) with a rate limit
+# service and a route rate_limits action on the x-ocp-tenant-id header; that is not
+# included in this file.
+#
+# JWT: requires Envoy with JwtProvider.require_expiration (verify support in your
+# Envoy version; older versions reject the unknown field at startup, which fails closed).
+
+static_resources:
+  listeners:
+    - name: ocp_listener
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 8443 }
+      per_connection_buffer_limit_bytes: 1048576
+      filter_chains:
+        - transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                tls_params:
+                  tls_minimum_protocol_version: TLSv1_2
+                alpn_protocols: ["h2", "http/1.1"]
+                tls_certificates:
+                  - certificate_chain: { filename: /etc/envoy/tls/tls.crt }
+                    private_key: { filename: /etc/envoy/tls/tls.key }
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: ocp_ethics
+                codec_type: AUTO
+                use_remote_address: true
+                normalize_path: true
+                merge_slashes: true
+                path_with_escaped_slashes_action: REJECT_REQUEST
+                max_request_headers_kb: 32
+                request_timeout: 30s
+                request_headers_timeout: 10s
+                stream_idle_timeout: 60s
+                common_http_protocol_options:
+                  idle_timeout: 300s
+                access_log:
+                  - name: envoy.access_loggers.file
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+                      path: /dev/stdout
+                      log_format:
+                        text_format_source:
+                          inline_string: "[%START_TIME%] \"%REQ(:METHOD)% %REQ(X-ENVOY-ORIGINAL-PATH?:PATH)% %PROTOCOL%\" %RESPONSE_CODE% %RESPONSE_FLAGS% tenant=%REQ(X-OCP-TENANT-ID)% req_id=%REQ(X-REQUEST-ID)% dur=%DURATION%ms\n"
+                route_config:
+                  name: ocp_route
+                  # Explicit route allow-list: exact paths + methods only. Anything else is 404.
+                  virtual_hosts:
+                    - name: ocp_service
+                      domains: ["gateway.ocp.example.org", "gateway.ocp.example.org:8443"]
+                      # Inbound X-OCP-Gateway / X-OCP-Tenant-ID are stripped by the Lua filter
+                      # (before jwt_authn); X-OCP-Gateway is then force-set here and the tenant
+                      # header is set by jwt_authn from the authenticated claim.
+                      request_headers_to_add:
+                        - header: { key: "X-OCP-Gateway", value: "envoy" }
+                          append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                        - header: { key: "X-OCP-Protocol", value: "ocp/1.0" }
+                          append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                      routes:
+                        - name: ocp-messages
+                          match:
+                            path: "/ocp/v1/messages"
+                            headers:
+                              - name: ":method"
+                                string_match: { exact: "POST" }
+                          route: { cluster: ocp_node_cluster, timeout: 30s }
+                        - name: ocp-bonds
+                          match:
+                            path: "/ocp/v1/bonds"
+                            headers:
+                              - name: ":method"
+                                string_match: { exact: "POST" }
+                          route: { cluster: ocp_node_cluster, timeout: 30s }
+                        - name: ocp-registry-discover
+                          match:
+                            path: "/ocp/v1/registry/discover"
+                            headers:
+                              - name: ":method"
+                                string_match: { exact: "POST" }
+                          route: { cluster: ocp_registry_cluster, timeout: 30s }
+                        - name: ocp-ethics-status
+                          match:
+                            path: "/ocp/v1/ethics/status"
+                            headers:
+                              - name: ":method"
+                                string_match: { exact: "GET" }
+                          route: { cluster: ocp_registry_cluster, timeout: 30s }
+                http_filters:
+                  # 1. Strip client-controlled gateway/tenant headers before anything trusts them.
+                  - name: envoy.filters.http.lua
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                      default_source_code:
+                        inline_string: |
+                          function envoy_on_request(handle)
+                            handle:headers():remove("x-ocp-gateway")
+                            handle:headers():remove("x-ocp-tenant-id")
+                          end
+                  # 2. Authentication; tenant header is derived from the verified token claim.
+                  - name: envoy.filters.http.jwt_authn
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+                      providers:
+                        ocp_jwt:
+                          issuer: "https://idp.example.org/"
+                          audiences: ["ocp-gateway"]
+                          forward: false
+                          # Tokens without "exp" are rejected; exp/nbf tolerance capped at 30 s.
+                          require_expiration: true
+                          clock_skew_seconds: 30
+                          from_headers:
+                            - name: Authorization
+                              value_prefix: "Bearer "
+                          claim_to_headers:
+                            - header_name: x-ocp-tenant-id
+                              claim_name: tenant_id
+                          remote_jwks:
+                            http_uri:
+                              uri: https://idp.example.org/.well-known/jwks.json
+                              cluster: jwks_cluster
+                              timeout: 5s
+                            cache_duration: 600s
+                      rules:
+                        - match: { prefix: "/" }
+                          requires: { provider_name: ocp_jwt }
+                  # 3. Request size limit (413 above 1 MiB).
+                  - name: envoy.filters.http.buffer
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.buffer.v3.Buffer
+                      max_request_bytes: 1048576
+                  # 4. Local rate limit: PER ENVOY INSTANCE, one shared bucket (not per tenant).
+                  - name: envoy.filters.http.local_ratelimit
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                      stat_prefix: ocp_local_rate_limit
+                      token_bucket:
+                        max_tokens: 200
+                        tokens_per_fill: 100
+                        fill_interval: 1s
+                      filter_enabled:
+                        runtime_key: ocp_local_rate_limit_enabled
+                        default_value: { numerator: 100, denominator: HUNDRED }
+                      filter_enforced:
+                        runtime_key: ocp_local_rate_limit_enforced
+                        default_value: { numerator: 100, denominator: HUNDRED }
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  clusters:
+    - name: ocp_node_cluster
+      connect_timeout: 5s
+      type: STRICT_DNS
+      load_assignment:
+        cluster_name: ocp_node_cluster
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: ocp-node, port_value: 8420 }
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: ocp-node
+          common_tls_context:
+            tls_certificates:
+              # Gateway -> upstream credential (mTLS client certificate).
+              - certificate_chain: { filename: /etc/envoy/upstream-tls/client.crt }
+                private_key: { filename: /etc/envoy/upstream-tls/client.key }
+            validation_context:
+              trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: { exact: ocp-node }
+
+    - name: ocp_registry_cluster
+      connect_timeout: 5s
+      type: STRICT_DNS
+      load_assignment:
+        cluster_name: ocp_registry_cluster
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: ocp-registry, port_value: 8422 }
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: ocp-registry
+          common_tls_context:
+            tls_certificates:
+              # Gateway -> upstream credential (mTLS client certificate).
+              - certificate_chain: { filename: /etc/envoy/upstream-tls/client.crt }
+                private_key: { filename: /etc/envoy/upstream-tls/client.key }
+            validation_context:
+              trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: { exact: ocp-registry }
+
+    - name: jwks_cluster
+      connect_timeout: 5s
+      type: STRICT_DNS
+      load_assignment:
+        cluster_name: jwks_cluster
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: idp.example.org, port_value: 443 }
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: idp.example.org
+          common_tls_context:
+            validation_context:
+              trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: { exact: idp.example.org }

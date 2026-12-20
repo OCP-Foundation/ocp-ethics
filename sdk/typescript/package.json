@@ -1,0 +1,37 @@
+{
+  "name": "@ocp/ethics",
+  "version": "2.1.0",
+  "description": "OCP Ethics Module — TypeScript SDK for governed AI-to-AI communication",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "clean": "node -e \"for (const d of ['dist','.test-dist']) require('fs').rmSync(d,{recursive:true,force:true})\"",
+    "build": "tsc -p tsconfig.json",
+    "pretest": "node -e \"require('fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.test.json",
+    "test": "node --test \".test-dist/test/**/*.test.js\"",
+    "prepublishOnly": "npm run clean && npm run build"
+  },
+  "keywords": ["ocp","ethics","ai","governance","mcp","a2a","evl"],
+  "license": "MIT",
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3"
+  }
+}

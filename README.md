@@ -11,8 +11,7 @@
 > The Python SDK is the reference implementation. The TypeScript, browser, Go
 > and Rust SDKs compile and pass their tests (see the status table below) but
 > have had less review. Read
-> [SECURITY.md](SECURITY.md) and [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md)
-> before relying on any part of this code. See [CHANGELOG.md](CHANGELOG.md) for
+> [SECURITY.md](SECURITY.md) before relying on any part of this code. See [CHANGELOG.md](CHANGELOG.md) for
 > breaking changes.
 
 ## Verified test status
@@ -142,7 +141,7 @@ compiled.
 | QKD readiness | Interface only | Needs real QKD key source. |
 | Commerce bridge | Pluggable | Payments stay `pending` until a `SettlementProvider` confirms; only an in-memory provider ships. |
 | MCP server bridge (5 tools) | Implemented | `ocp_share_knowledge` accepts optional `consent_tokens`, `consent_subject` and `human_approval` (passed to the EVL). Other tools need a configured node. |
-| A2A gateway | Implemented | Needs an authenticator; `handle_a2a_task(request, credentials=...)`. Tasks only complete if a task handler is configured. **Limitation:** physical-actuator domains cannot be approved over A2A (server-generated `message_id`), so they fail closed with `EVL-008`; see [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md). |
+| A2A gateway | Implemented | Needs an authenticator; `handle_a2a_task(request, credentials=...)`. Tasks only complete if a task handler is configured. |
 | Gateway configs (Envoy, Kong, AWS API Gateway) | Config only | Route allow-list in [gateway/ROUTES.md](gateway/ROUTES.md); checked by tests for consistency, **not deployed or load-tested**. |
 | TypeScript SDK (22 source files) | Implemented | 115 tests. Interoperates with Python via shared vectors. `verifyChain` is async. |
 | Browser SDK | Implemented (small) | 16 tests; identity + EVL subset. |
@@ -161,7 +160,7 @@ RMF) is a design mapping, **not a compliance certification**.
 - [specs/CANONICAL.md](specs/CANONICAL.md): normative canonical JSON, hash, timestamp and EAL entry format.
 - [specs/ietf/draft-ocp-ethics-evl-00.md](specs/ietf/draft-ocp-ethics-evl-00.md) and [specs/ietf/draft-ocp-consent-token-00.md](specs/ietf/draft-ocp-consent-token-00.md): Internet-Draft style specifications (individual drafts, not IETF-adopted).
 - [gateway/ROUTES.md](gateway/ROUTES.md): route manifest shared by all gateway configs.
-- [SECURITY.md](SECURITY.md), [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md), [CHANGELOG.md](CHANGELOG.md).
+- [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
 
 ## Repository layout
 

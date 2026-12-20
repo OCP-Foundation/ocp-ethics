@@ -19,8 +19,6 @@ Please report security issues privately. Do not open a public issue.
 - There is no bug bounty.
 - Supported versions: only the current 2.1.x line; no back-ports.
 
-Out of scope: items already listed in [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md).
-
 ## Threat-model summary
 
 What the system is designed to do:
@@ -53,27 +51,3 @@ consent tokens, EAL tampering, SSRF through the MCP node URL, confusion of
 sender identity at the gateway. Out of scope: compromised hosts or keys, side
 channels, denial of service by resource exhaustion beyond the bounded caches,
 and semantic deception (see below).
-
-## Known limitations (summary)
-
-The full list is in [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md).
-Most important:
-
-1. Prohibited-use detection is heuristic and based on what a message *declares*
-   (tags, domains, capabilities, payload fields). A sender that lies or omits
-   labels evades it. It is not a content classifier.
-2. The audit log detects tail truncation and last-entry modification only
-   against an externally pinned anchor; the in-memory storage backend does not
-   persist anything.
-3. Zero-knowledge compliance proofs are a simulation, not zero-knowledge.
-4. "Threshold" keys are Shamir secret sharing; the key is reassembled to sign.
-5. Post-quantum signing needs an external provider; none ships.
-6. TEE attestation needs a vendor verification callback you supply.
-7. State (cascade counters, PUR observation windows, consent revocations) is
-   per process and in memory; it is not shared across replicas or persisted.
-8. The Go and Rust SDKs compile and pass their tests (including the shared
-   cross-language vectors) but have had less review than the Python SDK, and
-   no fuzzing or external audit.
-9. MIT License. © 2026 OCP Foundation. See [LICENSE](LICENSE).
-10. No third-party dependency audit, fuzzing, or performance/load testing has
-    been performed.

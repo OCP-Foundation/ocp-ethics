@@ -295,7 +295,7 @@ async def test_a2a_replayed_client_task_id_gets_fresh_message_ids():
 
 @pytest.mark.asyncio
 async def test_a2a_physical_domain_fails_closed_known_limitation():
-    """KNOWN LIMITATION (docs/KNOWN-LIMITATIONS.md): the gateway generates a fresh
+    """The gateway generates a fresh
     message_id per request, so an approver cannot sign a message_id that the EVL
     will accept. Physical-actuator tasks therefore fail closed over A2A."""
     keys = TestKeys()

@@ -7,12 +7,6 @@
 
 **A governance toolkit for AI-to-AI communication: an Ethics Validation Layer (EVL), a tamper-evident Ethics Audit Log (EAL), a Prohibited Use Registry (PUR) and consent tokens.**
 
-> **Status: Reference implementation. Not security-audited.**
-> The Python SDK is the reference implementation. The TypeScript, browser, Go
-> and Rust SDKs compile and pass their tests (see the status table below) but
-> have had less review. Read
-> [SECURITY.md](SECURITY.md) before relying on any part of this code.
-
 ## Verified test status
 
 Counts below come from running the suites on 2026-11-08, not from a badge.

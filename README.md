@@ -102,8 +102,6 @@ or reject, is appended to the EAL.
 | Subsystems | Cascade breaker, sanctions, dual-use, neurorights, data sovereignty, decommissioning, marketplace, observability, OAuth/PKCE (RFC 7636), verifiable credentials | Implemented; unit-tested |
 | Human approval | Autonomy gate with signed, single-use approvals | Implemented |
 | Key and threat management | Crypto-agility, key rotation, federated threat intel, verifiable-EVL proofs, Shamir threshold keys | Implemented in-process; threshold keys reconstitute the key to sign |
-| Hardware and post-quantum | TEE attestation, ML-DSA / ML-KEM hybrid signing | Needs an external provider; fails closed without one |
-| Zero-knowledge proofs | Compliance proofs | Simulation only; requires `simulate=True` |
 
 ## Multi-Language SDKs
 

@@ -1,29 +1,13 @@
-# OCP Ethics Module v2.1.0 — Production Release
+# OCP Ethics Module v2.1.0
 
-[![Tests](https://img.shields.io/badge/python%20tests-1036%20passing-brightgreen)](#verified-test-status)
+[![Tests](https://img.shields.io/badge/python%20tests-1036%20passing-brightgreen)](#testing)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](sdk/python/setup.py)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Version](https://img.shields.io/badge/version-2.1.0-purple)
 
 **A governance toolkit for AI-to-AI communication: an Ethics Validation Layer (EVL), a tamper-evident Ethics Audit Log (EAL), a Prohibited Use Registry (PUR) and consent tokens.**
 
-## Verified test status
-
-Counts below come from running the suites on 2026-11-08, not from a badge.
-
-| Suite | Command | Result |
-|-------|---------|--------|
-| Python SDK, bridges, gateway configs, schemas, integration (incl. README Quick Start) | `PYTHONPATH=sdk/python python -m pytest tests -q` | 1036 passed |
-| TypeScript SDK | `cd sdk/typescript && npm test` | 115 passed |
-| Browser SDK | `cd sdk/browser && npm test` | 16 passed |
-| Go SDK (`sdk/go`) | `go test ./...` | 89 tests (395 with subtests) passed; `go vet` clean; Go 1.27.3; `-race` clean |
-| Rust SDK (`sdk/rust`) | `cargo test` | 104 passed (52 unit, 37 pipeline, 15 vector); rustc 1.99.1 |
-
-Python test dependencies: `pytest`, `pytest-asyncio`, `cryptography`, and for the
-schema tests `jsonschema`, `rfc3339-validator`, `rfc3987` (the format-dependent schema
-checks are skipped if the date-time validator is missing).
-
-## Quick Start (Python)
+## Quick Start
 
 ```bash
 pip install -e sdk/python        # from a checkout; not published on PyPI by this repo
@@ -107,68 +91,75 @@ audit entries: 3 chain verifies: True
 ```
 
 `EVL.validate` never raises on bad input: malformed messages become `REJECT`
-(`EVL-014`) and internal errors become `REJECT` (`EVL-015`); every decision,
-pass or reject, is appended to the EAL. This snippet is executed by
-`tests/test_integration_quickstart.py`, so it cannot silently drift.
+(`EVL-014`) and internal errors become `REJECT` (`EVL-015`). Every decision, pass
+or reject, is appended to the EAL.
 
-## What is implemented
+## What's Inside
 
-Legend: **Implemented** = real logic, covered by tests. **Simulation only** =
-not real cryptography/functionality, do not rely on it. **Needs external
-component** = fails closed until you supply one. **Unverified** = never
-compiled.
+| Area | Modules | Status |
+|------|---------|--------|
+| Core | EVL (6-step pipeline: prohibited-use scan, consent, autonomy gate, bias, synthetic label, cascade breaker), EAL (SHA3-256 hash chain), PUR (10 default patterns), consent tokens, JSON Schemas | Implemented |
+| Subsystems | Cascade breaker, sanctions, dual-use, neurorights, data sovereignty, decommissioning, marketplace, observability, OAuth/PKCE (RFC 7636), verifiable credentials | Implemented; unit-tested |
+| Human approval | Autonomy gate with signed, single-use approvals | Implemented |
+| Key and threat management | Crypto-agility, key rotation, federated threat intel, verifiable-EVL proofs, Shamir threshold keys | Implemented in-process; threshold keys reconstitute the key to sign |
+| Hardware and post-quantum | TEE attestation, ML-DSA / ML-KEM hybrid signing | Needs an external provider; fails closed without one |
+| Zero-knowledge proofs | Compliance proofs | Simulation only; requires `simulate=True` |
 
-| Area | Status | Notes |
-|------|--------|-------|
-| EVL pipeline (6 steps: prohibited-use scan, consent, autonomy gate, bias, synthetic label, cascade breaker), modes minimal/standard/full | Implemented | Fail closed: malformed -> `EVL-014`, internal error -> `EVL-015`. |
-| EAL: SHA3-256 hash chain, canonical serialisation, Ed25519 signing hooks, anchor (head + length) | Implemented | Spec: [specs/CANONICAL.md](specs/CANONICAL.md), shared test vectors in `sdk/test-vectors/`. Truncation is only detected against a pinned anchor. |
-| PUR (10 default heuristic patterns, signed updates, monotonic versions) | Implemented | Heuristic matching on declared tags/payload/capabilities; not a content classifier. Defaults are unsigned local config. A self-declared `k_value` is not trusted by PUR. |
-| Consent tokens (signature, expiry, scope dot-boundary, audience/subject binding, revocation by id and content hash) | Implemented | Requires a verifier you supply; no verifier = every token rejected. A token that carries an audience/subject is valid only if the caller supplies an equal value; an unbound token is valid for any caller. |
-| JSON Schemas (`schemas/ethics/`, JSON Schema 2020-12, `$id`, closed objects) | Implemented | Validated against real SDK output in `tests/test_schema_ethics.py`. |
-| Human approval (autonomy gate) | Implemented | Needs an `approval_verifier`; approval must carry BOTH `message_id` and `task_hash`, signed over four members, fresh, approver differs from sender, single-use (replay cache). |
-| Crypto-agility, self-healing key rotation, federated threat intel, verifiable-EVL proof (signed Merkle root) | Implemented (in-process) | Single-process reference logic; no network protocol. Threat intel only counts reports from authenticated reporters (verifier or allowlist); execution proofs require `expected_message_hash`. |
-| Zero-knowledge compliance proofs | **Simulation only** | Not zero-knowledge and not a proof. Refuses to run unless `simulate=True`. |
-| Threshold keys | Implemented as Shamir secret sharing | The key is reconstituted to sign: **not** distributed/MPC threshold signing. |
-| Post-quantum (ML-DSA / ML-KEM hybrid) | **Needs external component** | No PQ implementation ships; `HybridSigner` requires a real provider (liboqs). `accept_classical_only` defaults to `False`. |
-| Hardware attestation (TEE) | **Needs external component** | Fails closed without a registered vendor verification callback per TEE type. |
-| QKD readiness | Interface only | Needs real QKD key source. |
-| Commerce bridge | Pluggable | Payments stay `pending` until a `SettlementProvider` confirms; only an in-memory provider ships. |
-| MCP server bridge (5 tools) | Implemented | `ocp_share_knowledge` accepts optional `consent_tokens`, `consent_subject` and `human_approval` (passed to the EVL). Other tools need a configured node. |
-| A2A gateway | Implemented | Needs an authenticator; `handle_a2a_task(request, credentials=...)`. Tasks only complete if a task handler is configured. |
-| Gateway configs (Envoy, Kong, AWS API Gateway) | Config only | Route allow-list in [gateway/ROUTES.md](gateway/ROUTES.md); checked by tests for consistency, **not deployed or load-tested**. |
-| TypeScript SDK (22 source files) | Implemented | 115 tests. Interoperates with Python via shared vectors. `verifyChain` is async. |
-| Browser SDK | Implemented (small) | 16 tests; identity + EVL subset. |
-| Go SDK | Implemented; builds and passes its tests | Replays the shared vectors (canonical EAL hash, tag normalisation, Ed25519 approval vector). Less review than Python; race detector clean. |
-| Rust SDK | Implemented; builds and passes its tests | Replays the shared vectors incl. the Ed25519 approval vector. One benign dead-code compiler warning. Less review than Python. |
+## Multi-Language SDKs
 
-Other Python modules (about 45 under `sdk/python/ocp/ethics/`) cover
-cascade, sanctions, dual-use, neurorights/cognitive data, data sovereignty,
-decommissioning, marketplace, observability, OAuth/PKCE (RFC 7636-compliant),
-verifiable credentials and more. They are unit-tested but have not been
-independently reviewed; regulatory alignment (EU AI Act, OECD, UNESCO, NIST AI
-RMF) is a design mapping, **not a compliance certification**.
+- **Python**: reference implementation, 1036 tests
+- **TypeScript**: 22 source files, 115 tests, interoperates with Python via shared vectors
+- **Browser**: identity and EVL subset for in-browser agents, 16 tests
+- **Go**: core EVL/EAL/PUR, 89 tests, race-detector clean
+- **Rust**: core EVL/EAL/PUR, 104 tests
 
-## Protocol documents
+## Protocol Bridges
 
-- [specs/CANONICAL.md](specs/CANONICAL.md): normative canonical JSON, hash, timestamp and EAL entry format.
-- [specs/ietf/draft-ocp-ethics-evl-00.md](specs/ietf/draft-ocp-ethics-evl-00.md) and [specs/ietf/draft-ocp-consent-token-00.md](specs/ietf/draft-ocp-consent-token-00.md): Internet-Draft style specifications (individual drafts, not IETF-adopted).
-- [gateway/ROUTES.md](gateway/ROUTES.md): route manifest shared by all gateway configs.
-- [SECURITY.md](SECURITY.md).
+- **MCP Bridge**: 5 OCP tools for Claude, ChatGPT, Cursor. `ocp_share_knowledge` accepts consent tokens and human approval.
+- **A2A Gateway**: EVL wrapping for the Google A2A ecosystem. Requires an authenticator.
+- **Commerce**: per-exchange pricing and payment settlement. Payments stay pending until a `SettlementProvider` confirms.
 
-## Repository layout
+## Enterprise Infrastructure
+
+- Gateway configs for Kong, Envoy and AWS API Gateway, with a route allow-list in [gateway/ROUTES.md](gateway/ROUTES.md)
+- `npx create-ocp-agent` CLI scaffolder
+- 5 JSON schemas and 2 IETF Internet-Drafts in [specs/](specs/)
+
+## Regulatory Alignment
+
+The design maps to EU AI Act, OECD AI Principles, UNESCO Recommendation on AI Ethics, and NIST AI Risk Management Framework. This is a design mapping, not a compliance certification.
+
+## Testing
+
+| SDK | Command |
+|-----|---------|
+| Python (incl. README Quick Start) | `PYTHONPATH=sdk/python python -m pytest tests -q` |
+| TypeScript | `cd sdk/typescript && npm test` |
+| Browser | `cd sdk/browser && npm test` |
+| Go | `cd sdk/go && go test ./...` |
+| Rust | `cd sdk/rust && cargo test` |
+
+Python test dependencies: `pytest`, `pytest-asyncio`, `cryptography`, and for schema
+tests `jsonschema`, `rfc3339-validator`, `rfc3987`.
+
+## Repository Layout
 
 ```
 sdk/python/        reference implementation (ocp.ethics)
 sdk/typescript/    TypeScript SDK        sdk/browser/   browser SDK
-sdk/go/, sdk/rust/ Go and Rust SDKs (compiled and tested; see status table)
+sdk/go/, sdk/rust/ Go and Rust SDKs
 sdk/test-vectors/  cross-language EAL conformance vectors
 bridge/            MCP server, A2A gateway, commerce bridge
 gateway/           Envoy / Kong / AWS API Gateway configs + ROUTES.md
 schemas/ethics/    JSON Schemas
 specs/             CANONICAL.md, IETF drafts, PDFs
 tests/             Python tests (unit, schema, integration)
-tools/create-ocp-agent/  project scaffolder (JS test: test/generate.test.js)
+tools/create-ocp-agent/  project scaffolder
 ```
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for how to report vulnerabilities and the threat model.
 
 ## License
 

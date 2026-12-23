@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python ${{ matrix.python }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          allow-prereleases: true
+      - run: python -m pip install -e "sdk/python[test]"   # test extra pins cryptography>=49 (ML-DSA/ML-KEM)
+      - run: python -m pytest -q
+
+  # The post-quantum code must degrade safely on a cryptography that cannot run ML-DSA:
+  #   46.x has no ML-DSA module (PQ suites skip on import); 47.0.0 has the API but no backend and 48.x is below the
+  #   validated floor (the provider refuses them and conftest skips the PQ suites).
+  python-old-cryptography:
+    name: Python / cryptography ${{ matrix.cryptography }} (PQ suites skip, rest must pass)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cryptography: ["46.0.7", "47.0.0", "48.0.1"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e sdk/python pytest pytest-asyncio
+      - run: python -m pip install "cryptography==${{ matrix.cryptography }}"
+      - run: python -m pytest -q -rs
+
+  typescript:
+    name: TypeScript / Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/typescript
+    strategy:
+      fail-fast: false
+      matrix:
+        # Node 24 runs the ML-DSA tests; Node 20 has no ML-DSA in OpenSSL, so those tests skip.
+        node: ["20", "24"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --ignore-scripts
+      - run: npx tsc -p tsconfig.json --noEmit
+      - run: npm test
+
+  rust:
+    name: Rust / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: sdk/rust
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo test                       # default build: the `pq` feature must stay optional
+      - run: cargo test --features pq         # hybrid Ed25519 + ML-DSA: shared vectors, NIST KATs, EAL/consent/PUR/approvals
+      - run: cargo clippy --features pq --all-targets
+
+  browser:
+    name: Browser SDK / Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/browser
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "24"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm --prefix ../typescript ci --ignore-scripts   # the browser SDK builds against ../typescript
+      - run: npm ci --ignore-scripts
+      - run: npm test
+
+  go:
+    name: Go ${{ matrix.go }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: sdk/go
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # 1.22 = the module's declared minimum (the ocp/pq package is excluded by its go1.27 build constraint);
+        # stable = Go 1.27+, which has crypto/mldsa and runs the post-quantum tests.
+        go: ["1.22", "stable"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+      - run: go vet ./...
+      - run: go test ./...
+      - name: gofmt (new post-quantum package only)
+        if: matrix.go == 'stable'
+        shell: bash
+        run: test -z "$(gofmt -l ocp/pq)"

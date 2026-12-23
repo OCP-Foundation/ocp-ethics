@@ -114,3 +114,26 @@ def approved(keys, message, **overrides):
     message["metadata"].setdefault("ethics", {})["human_approval"] = make_approval(
         keys, message, **overrides)
     return message
+
+
+def _ml_dsa_backend_usable() -> bool:
+    """True if the installed `cryptography` is accepted by CryptographyPQProvider (needs >= 49.0 and a working backend)."""
+    try:
+        from ocp.ethics.post_quantum import CryptographyPQProvider
+        CryptographyPQProvider()
+        return True
+    except Exception:
+        return False
+
+
+def pytest_collection_modifyitems(config, items):
+    """cryptography 47.x ships the ML-DSA API without a working backend, 48.x is below the validated floor
+    (46.x has no module at all and skips on import). Skip the post-quantum suites there instead of erroring; the always-run
+    test_pq_backend_fallback.py still checks the failure mode is actionable."""
+    if _ml_dsa_backend_usable():
+        return
+    skip = pytest.mark.skip(reason="ML-DSA backend unavailable (needs cryptography>=49.0)")
+    for item in items:
+        name = item.path.name
+        if name.startswith("test_pq_") and name != "test_pq_backend_fallback.py":
+            item.add_marker(skip)

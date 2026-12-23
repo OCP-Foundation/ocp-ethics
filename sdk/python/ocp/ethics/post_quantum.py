@@ -43,8 +43,8 @@ KEY_SIZES = {
     PQAlgorithm.ML_KEM_768:{"pk":1184,"sk":2400,"ct":1088},
     PQAlgorithm.ML_KEM_1024:{"pk":1568,"sk":3168,"ct":1568},
     PQAlgorithm.ML_DSA_44:{"pk":1312,"sk":2560,"sig":2420},
-    PQAlgorithm.ML_DSA_65:{"pk":1952,"sk":4032,"sig":3293},
-    PQAlgorithm.ML_DSA_87:{"pk":2592,"sk":4896,"sig":4595},
+    PQAlgorithm.ML_DSA_65:{"pk":1952,"sk":4032,"sig":3309},
+    PQAlgorithm.ML_DSA_87:{"pk":2592,"sk":4896,"sig":4627},
     PQAlgorithm.SLH_DSA_128F:{"pk":32,"sk":64,"sig":17088},
     PQAlgorithm.SLH_DSA_128S:{"pk":32,"sk":64,"sig":7856},
     PQAlgorithm.SLH_DSA_256F:{"pk":64,"sk":128,"sig":49856},
@@ -87,6 +87,26 @@ def multibase_decode(s: str) -> bytes:
     return base58btc_decode(s[1:])
 
 
+# --- strict unpadded base64url (RFC 4648 section 5) ---
+
+_B64U_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+
+def b64u_encode(data: bytes) -> str:
+    import base64
+    return base64.urlsafe_b64encode(bytes(data)).rstrip(b"=").decode("ascii")
+
+def b64u_decode(s: str) -> bytes:
+    """Strict decode: rejects padding, other alphabets, whitespace and non-canonical
+    encodings (non-zero trailing bits), so each byte string has exactly one encoding."""
+    import base64
+    if not isinstance(s, str) or not all(c in _B64U_CHARS for c in s) or len(s) % 4 == 1:
+        raise ValueError("invalid base64url")
+    raw = base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+    if b64u_encode(raw) != s:
+        raise ValueError("non-canonical base64url")
+    return raw
+
+
 @dataclass
 class HybridKeyPair:
     classical_algorithm: ClassicalAlgorithm
@@ -115,15 +135,15 @@ class HybridSignature:
     def to_dict(self):
         return {"type":"OcpHybridSignature2026","classicalAlgorithm":self.classical_algorithm,
             "postQuantumAlgorithm":self.pq_algorithm,
-            "classicalSignature":self.classical_signature.hex(),
-            "postQuantumSignature":self.pq_signature.hex(),
+            "classicalSignature":b64u_encode(self.classical_signature),
+            "postQuantumSignature":b64u_encode(self.pq_signature),
             "signedAt":self.signed_at,
             "transitionMode":self.transition_mode}
     @classmethod
     def from_dict(cls, d: dict) -> "HybridSignature":
         return cls(d["classicalAlgorithm"], d["postQuantumAlgorithm"],
-                   bytes.fromhex(d.get("classicalSignature", "")),
-                   bytes.fromhex(d.get("postQuantumSignature", "")),
+                   b64u_decode(d.get("classicalSignature", "")),
+                   b64u_decode(d.get("postQuantumSignature", "")),
                    d.get("signedAt", ""), d.get("transitionMode", "hybrid"))
 
 def _parse_ts(value: str) -> datetime:
@@ -236,6 +256,100 @@ class InsecureSimulatedPQProvider(PQCryptoProvider):
         return hashlib.sha3_256(b"ss" + sk + ct).digest()
 
 
+MIN_CRYPTOGRAPHY_MAJOR = 49
+
+
+class CryptographyPQProvider(PQCryptoProvider):
+    """Real FIPS 204 (ML-DSA) / FIPS 203 (ML-KEM) provider backed by `cryptography`.
+
+    Requires cryptography >= 49.0 built against an OpenSSL with ML-DSA/ML-KEM.
+    Supported: ML-DSA-44/65/87 and ML-KEM-768/1024. Anything else (ML-KEM-512,
+    SLH-DSA, FN-DSA) raises ValueError -- there is no silent fallback.
+
+    Private keys are the compact seed form (32 bytes for ML-DSA, 64 for ML-KEM),
+    not the expanded FIPS key encoding listed in KEY_SIZES["sk"].
+    """
+    INSECURE = False
+
+    def __init__(self):
+        try:
+            from cryptography.hazmat.primitives.asymmetric import mldsa, mlkem
+        except ImportError as e:
+            raise RuntimeError(
+                "CryptographyPQProvider needs cryptography with ML-DSA/ML-KEM "
+                "support (pip install -U 'cryptography>=49.0')") from e
+        import cryptography
+        try:
+            major = int(cryptography.__version__.split(".")[0])
+        except ValueError:
+            major = 0
+        if major < MIN_CRYPTOGRAPHY_MAJOR:
+            # 46.x has no ML-DSA; 47.x has the API but no backend; 48.x ML-DSA verify/sign pass NIST vectors but
+            # its verify_mu does not follow FIPS 204 (fixed in 49.0), so 49.0 is the first version validated here.
+            raise RuntimeError(
+                f"cryptography {cryptography.__version__} is too old for ML-DSA/ML-KEM here "
+                f"(pip install -U 'cryptography>=49.0')")
+        try:  # a build can ship the API without a working backend
+            mldsa.MLDSA65PrivateKey.generate()
+            mlkem.MLKEM768PrivateKey.generate()
+        except Exception as e:
+            raise RuntimeError(
+                "this cryptography build lacks ML-DSA/ML-KEM support "
+                "(need cryptography>=49.0: pip install -U 'cryptography>=49.0')") from e
+        self._dsa = {
+            PQAlgorithm.ML_DSA_44: (mldsa.MLDSA44PrivateKey, mldsa.MLDSA44PublicKey),
+            PQAlgorithm.ML_DSA_65: (mldsa.MLDSA65PrivateKey, mldsa.MLDSA65PublicKey),
+            PQAlgorithm.ML_DSA_87: (mldsa.MLDSA87PrivateKey, mldsa.MLDSA87PublicKey),
+        }
+        self._kem = {
+            PQAlgorithm.ML_KEM_768: (mlkem.MLKEM768PrivateKey, mlkem.MLKEM768PublicKey),
+            PQAlgorithm.ML_KEM_1024: (mlkem.MLKEM1024PrivateKey, mlkem.MLKEM1024PublicKey),
+        }
+
+    def _dsa_types(self, alg):
+        try:
+            return self._dsa[PQAlgorithm(alg)]
+        except (KeyError, ValueError):
+            raise ValueError(f"unsupported signature algorithm: {alg!r}") from None
+
+    def _kem_types(self, alg):
+        try:
+            return self._kem[PQAlgorithm(alg)]
+        except (KeyError, ValueError):
+            raise ValueError(f"unsupported KEM algorithm: {alg!r}") from None
+
+    def generate_keypair(self, alg):
+        try:
+            priv_t, _ = self._dsa_types(alg)
+        except ValueError:
+            priv_t, _ = self._kem_types(alg)
+        k = priv_t.generate()
+        return k.public_key().public_bytes_raw(), k.private_bytes_raw()
+
+    def sign(self, sk, message, alg, context: bytes = b""):
+        """``context`` is the optional FIPS 204 context string (<= 255 bytes) for domain separation."""
+        priv_t, _ = self._dsa_types(alg)
+        return priv_t.from_seed_bytes(bytes(sk)).sign(bytes(message), bytes(context) or None)
+
+    def verify(self, pk, message, signature, alg, context: bytes = b""):
+        _, pub_t = self._dsa_types(alg)
+        try:
+            pub_t.from_public_bytes(bytes(pk)).verify(bytes(signature), bytes(message),
+                                                      bytes(context) or None)
+            return True
+        except Exception:
+            return False
+
+    def encapsulate(self, pk, alg):
+        _, pub_t = self._kem_types(alg)
+        shared, ct = pub_t.from_public_bytes(bytes(pk)).encapsulate()
+        return ct, shared
+
+    def decapsulate(self, sk, ct, alg):
+        priv_t, _ = self._kem_types(alg)
+        return priv_t.from_seed_bytes(bytes(sk)).decapsulate(bytes(ct))
+
+
 def _ed25519_generate():
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives import serialization as ser
@@ -248,11 +362,46 @@ def ed25519_sign(sk: bytes, message: bytes) -> bytes:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     return Ed25519PrivateKey.from_private_bytes(sk).sign(message)
 
+# Every Ed25519 public-key encoding of a SMALL-ORDER point (the 8-torsion subgroup plus non-canonical aliases),
+# computed by sdk/test-vectors/generate_ed25519_weak_keys.py. With such a key a signature can be forged, and
+# OpenSSL (used here) accepts some of them, so they are refused explicitly. tests/test_pq_ed25519_weak_keys.py
+# checks this list against the shared vector file so the two cannot drift apart.
+_WEAK_ED25519_KEYS = frozenset(bytes.fromhex(h) for h in (
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000080",
+    "0100000000000000000000000000000000000000000000000000000000000000",
+    "0100000000000000000000000000000000000000000000000000000000000080",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+))
+_ED25519_P = 2**255 - 19
+
+
+def ed25519_public_key_is_weak(pk: bytes) -> bool:
+    """True for a public key that must never be trusted: wrong length, a small-order point, or a
+    non-canonical encoding (y >= p)."""
+    pk = bytes(pk)
+    if len(pk) != 32 or pk in _WEAK_ED25519_KEYS:
+        return True
+    return (int.from_bytes(pk, "little") & ((1 << 255) - 1)) >= _ED25519_P
+
+
 def ed25519_verify(pk: bytes, message: bytes, signature: bytes) -> bool:
-    """Verify with the PUBLIC key only. Never raises on bad input."""
+    """Verify with the PUBLIC key only. Never raises on bad input. Weak (small-order or non-canonical)
+    public keys are always refused."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     from cryptography.exceptions import InvalidSignature
     try:
+        if ed25519_public_key_is_weak(pk):
+            return False
         Ed25519PublicKey.from_public_bytes(bytes(pk)).verify(bytes(signature), message)
         return True
     except (InvalidSignature, ValueError, TypeError):

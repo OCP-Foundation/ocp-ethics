@@ -443,7 +443,7 @@ class TestPostQuantum:
         from ocp.ethics.post_quantum import migration_size_impact
         impact = migration_size_impact()
         assert impact["classical_bytes"]["signature"] == 64
-        assert impact["post_quantum_bytes"]["signature"] == 3293
+        assert impact["post_quantum_bytes"]["signature"] == 3309
 
     def test_did_method(self):
         from ocp.ethics.post_quantum import HybridSigner

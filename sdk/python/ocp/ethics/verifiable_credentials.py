@@ -132,6 +132,27 @@ def _finite(v) -> bool:
     return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
 
 
+def _check_claims(claims, now, require_exp):
+    """Shared exp/nbf validation for JWT credentials. Returns an error string or None."""
+    t = (now or datetime.now(timezone.utc)).timestamp()
+    if not isinstance(claims, dict):
+        return "malformed token"
+    exp, nbf = claims.get("exp"), claims.get("nbf")
+    if exp is None:
+        if require_exp:
+            return "missing exp"
+    elif not _finite(exp):
+        return "malformed exp"
+    elif t > exp:
+        return "credential expired"
+    if nbf is not None:
+        if not _finite(nbf):
+            return "malformed nbf"
+        if t < nbf - 60:
+            return "credential not yet valid"
+    return None
+
+
 def verify_jwt(token: str, public_key: bytes, now: datetime = None,
                require_exp: bool = True):
     """Verify an EdDSA JWT credential. Returns (ok, reason, claims).
@@ -148,22 +169,143 @@ def verify_jwt(token: str, public_key: bytes, now: datetime = None,
         if not ed25519_verify(public_key, f"{h}.{p}".encode("ascii"), _b64u_dec(s)):
             return False, "signature invalid", None
         claims = json.loads(_b64u_dec(p))
-        t = (now or datetime.now(timezone.utc)).timestamp()
-        if not isinstance(claims, dict):
+        bad = _check_claims(claims, now, require_exp)
+        if bad:
+            return False, bad, None
+        return True, None, claims
+    except (ValueError, TypeError, AttributeError, UnicodeError):
+        return False, "malformed token", None
+
+
+# ---------------------------------------------------------------------------
+# Hybrid (Ed25519 + ML-DSA) proofs -- post-quantum migration
+# ---------------------------------------------------------------------------
+# The hybrid cryptosuite / JWT alg names differ from the legacy ones, so a legacy
+# Ed25519-only proof can never be passed off as hybrid (and vice versa). Both
+# signatures cover the same bytes, which include the cryptosuite and PQ algorithm.
+
+def hybrid_cryptosuite(pq_algorithm) -> str:
+    name = getattr(pq_algorithm, "value", pq_algorithm)
+    return f"ocp-jcs-ed25519-{str(name).lower()}-2026"
+
+
+def hybrid_jwt_alg(pq_algorithm) -> str:
+    return f"EdDSA+{getattr(pq_algorithm, 'value', pq_algorithm)}"
+
+
+def sign_credential_hybrid(vc: VerifiableCredential, signer, keypair, verification_method: str,
+                           created: str = None) -> dict:
+    """Embedded proof signed with Ed25519 AND ML-DSA (``signer`` is a HybridSigner)."""
+    doc = vc.to_dict()
+    doc.pop("proof", None)
+    options = {"type": "DataIntegrityProof",
+               "cryptosuite": hybrid_cryptosuite(signer.config.signing_algorithm),
+               "created": created or datetime.now(timezone.utc).isoformat(),
+               "verificationMethod": verification_method, "proofPurpose": "assertionMethod"}
+    sig = signer.sign(keypair, _canon(options) + b"\n" + _canon(doc))
+    doc["proof"] = {**options,
+                    "proofValue": "z" + base58btc_encode(sig.classical_signature),
+                    "postQuantumProofValue": "z" + base58btc_encode(sig.pq_signature)}
+    return doc
+
+
+def verify_credential_hybrid(doc: dict, signer, keypair, expected_verification_method: str = None,
+                             now: datetime = None, accept_legacy_ed25519: bool = None):
+    """Verify a hybrid proof under the signer's migration phase (public keys only).
+
+    Legacy Ed25519-only credentials (cryptosuite ``ocp-jcs-ed25519-2026``) are accepted
+    only while the effective phase is < 3, or as forced by ``accept_legacy_ed25519``.
+    Returns (ok, reason); fails closed on any anomaly.
+    """
+    from ocp.ethics.post_quantum import HybridSignature
+    try:
+        if not isinstance(doc, dict):
+            return False, "credential must be an object"
+        proof = doc.get("proof")
+        if not isinstance(proof, dict):
+            return False, "missing proof"
+        suite = proof.get("cryptosuite")
+        if suite == CRYPTOSUITE:
+            allow = (signer.config.effective_phase() < 3
+                     if accept_legacy_ed25519 is None else accept_legacy_ed25519)
+            if not allow:
+                return False, "legacy Ed25519-only credential not accepted"
+            return verify_credential(doc, keypair.classical_public_key,
+                                     expected_verification_method, now)
+        if suite != hybrid_cryptosuite(signer.config.signing_algorithm):
+            return False, "unsupported proof type/cryptosuite"
+        if proof.get("type") != "DataIntegrityProof" or proof.get("proofPurpose") != "assertionMethod":
+            return False, "unexpected proof type/purpose"
+        if expected_verification_method is not None and proof.get("verificationMethod") != expected_verification_method:
+            return False, "verificationMethod mismatch"
+        cv, pv = proof.get("proofValue"), proof.get("postQuantumProofValue")
+        if not isinstance(cv, str) or not cv.startswith("z"):
+            return False, "malformed proofValue"
+        pq = b""
+        if pv not in (None, ""):
+            if not isinstance(pv, str) or not pv.startswith("z"):
+                return False, "malformed postQuantumProofValue"
+            pq = base58btc_decode(pv[1:])
+        options = {k: v for k, v in proof.items() if k not in ("proofValue", "postQuantumProofValue")}
+        body = {k: v for k, v in doc.items() if k != "proof"}
+        sig = HybridSignature(signer.config.classical_signing.value, signer.config.signing_algorithm.value,
+                              base58btc_decode(cv[1:]), pq)
+        ok, why = signer.verify(keypair.public_only(), _canon(options) + b"\n" + _canon(body), sig)
+        if not ok:
+            return False, f"signature invalid: {why}"
+        exp = doc.get("expirationDate")
+        if exp and (now or datetime.now(timezone.utc)) > _parse_ts(exp):
+            return False, "credential expired"
+        return True, None
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False, "malformed credential"
+
+
+def to_jwt_hybrid(vc: VerifiableCredential, signer, keypair, kid: str) -> str:
+    """Compact JWS whose signature segment is Ed25519 (64 bytes) || ML-DSA signature."""
+    alg = hybrid_jwt_alg(signer.config.signing_algorithm)
+    header = {"alg": alg, "typ": "JWT", "kid": kid}
+    claims = {"iss": vc.issuer, "sub": vc.subject, "jti": vc.id,
+              "nbf": int(_parse_ts(vc.issuance_date).timestamp()),
+              "vc": {k: v for k, v in vc.to_dict().items() if k not in ("proof",)}}
+    if vc.expiration_date:
+        claims["exp"] = int(_parse_ts(vc.expiration_date).timestamp())
+    signing_input = _b64u(_canon(header)) + "." + _b64u(_canon(claims))
+    sig = signer.sign(keypair, signing_input.encode("ascii"))
+    return signing_input + "." + _b64u(sig.classical_signature + sig.pq_signature)
+
+
+def verify_jwt_hybrid(token: str, signer, keypair, now: datetime = None,
+                      require_exp: bool = True, accept_legacy_ed25519: bool = None):
+    """Verify a hybrid JWT credential. Returns (ok, reason, claims).
+
+    Legacy ``alg=EdDSA`` tokens follow the same phase policy as legacy embedded proofs.
+    """
+    from ocp.ethics.post_quantum import HybridSignature
+    try:
+        h, p, s = token.split(".")
+        header = json.loads(_b64u_dec(h))
+        alg = header.get("alg")
+        if alg == "EdDSA":
+            allow = (signer.config.effective_phase() < 3
+                     if accept_legacy_ed25519 is None else accept_legacy_ed25519)
+            if not allow:
+                return False, "legacy Ed25519-only credential not accepted", None
+            return verify_jwt(token, keypair.classical_public_key, now, require_exp)
+        if alg != hybrid_jwt_alg(signer.config.signing_algorithm):
+            return False, "unsupported alg", None
+        raw = _b64u_dec(s)
+        if len(raw) < 64:
             return False, "malformed token", None
-        exp, nbf = claims.get("exp"), claims.get("nbf")
-        if exp is None:
-            if require_exp:
-                return False, "missing exp", None
-        elif not _finite(exp):
-            return False, "malformed exp", None
-        elif t > exp:
-            return False, "credential expired", None
-        if nbf is not None:
-            if not _finite(nbf):
-                return False, "malformed nbf", None
-            if t < nbf - 60:
-                return False, "credential not yet valid", None
+        sig = HybridSignature(signer.config.classical_signing.value, signer.config.signing_algorithm.value,
+                              raw[:64], raw[64:])
+        ok, why = signer.verify(keypair.public_only(), f"{h}.{p}".encode("ascii"), sig)
+        if not ok:
+            return False, f"signature invalid: {why}", None
+        claims = json.loads(_b64u_dec(p))
+        bad = _check_claims(claims, now, require_exp)
+        if bad:
+            return False, bad, None
         return True, None, claims
     except (ValueError, TypeError, AttributeError, UnicodeError):
         return False, "malformed token", None

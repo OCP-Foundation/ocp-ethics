@@ -14,12 +14,15 @@ def _read_readme() -> str:
     return ""
 
 
+# Post-quantum signing (ML-DSA / ML-KEM) uses cryptography >= 49.0. 47.x has the API but no backend; 48.x passes NIST
+# sign/verify vectors but its verify_mu deviates from FIPS 204 (fixed in 49.0), so 49.0 is the validated floor.
+_PQ = ["cryptography>=49.0"]
 _CRYPTO = ["pqcrypto>=0.1,<1", "liboqs-python>=0.9,<1"]
 _OBSERVABILITY = ["opentelemetry-api>=1.20,<2", "opentelemetry-sdk>=1.20,<2"]
 _STORAGE = ["sqlalchemy>=2.0,<3", "psycopg2-binary>=2.9,<3"]
 _YAML = ["pyyaml>=6.0,<7"]
 _ML = ["numpy>=1.26"]
-_TEST = ["pytest>=8.0", "pytest-asyncio>=0.23", "cryptography>=42.0"]
+_TEST = ["pytest>=8.0", "pytest-asyncio>=0.23", "cryptography>=49.0"]
 
 setup(
     name="ocp-ethics",
@@ -35,13 +38,14 @@ setup(
     python_requires=">=3.10",
     install_requires=["cryptography>=42.0"],
     extras_require={
+        "pq": _PQ,
         "crypto": _CRYPTO,
         "observability": _OBSERVABILITY,
         "storage": _STORAGE,
         "yaml": _YAML,
         "ml": _ML,
         "test": _TEST,
-        "all": _CRYPTO + _OBSERVABILITY + _STORAGE + _YAML + _ML,
+        "all": _PQ + _CRYPTO + _OBSERVABILITY + _STORAGE + _YAML + _ML,
     },
     classifiers=[
         "Development Status :: 5 - Production/Stable",

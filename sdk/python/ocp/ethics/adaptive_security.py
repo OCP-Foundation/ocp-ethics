@@ -822,11 +822,12 @@ def _step_hash(name: str, result: str, message_hash: str) -> str:
         json.dumps([name, result, message_hash], separators=(",", ":")).encode()).hexdigest()
 
 def _proof_signing_input(proof: dict) -> bytes:
-    return json.dumps(
-        {"type": proof.get("proof_type"), "message_hash": proof.get("message_hash"),
-         "merkle_root": proof.get("merkle_root"), "step_count": proof.get("step_count"),
-         "timestamp": proof.get("timestamp")},
-        sort_keys=True, separators=(",", ":")).encode()
+    body = {"type": proof.get("proof_type"), "message_hash": proof.get("message_hash"),
+            "merkle_root": proof.get("merkle_root"), "step_count": proof.get("step_count"),
+            "timestamp": proof.get("timestamp")}
+    if proof.get("scheme"):  # hybrid proofs bind their scheme; classical proofs are unchanged
+        body["scheme"] = proof["scheme"]
+    return json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
 
 class VerifiableEVL:
     """
@@ -838,11 +839,29 @@ class VerifiableEVL:
     and the signature verifies under a TRUSTED public key. Without a trusted
     key the proof is rejected (fail closed); an instance trusts its own key.
     """
-    def __init__(self, private_key=None):
+    def __init__(self, private_key=None, hybrid_signer=None, hybrid_keypair=None):
+        """Classical Ed25519 by default. Pass ``hybrid_signer`` (a post_quantum.HybridSigner)
+        for post-quantum proofs signed with Ed25519 AND ML-DSA; ``hybrid_keypair`` is
+        generated if omitted. In hybrid mode the verifier enforces the signer's
+        migration phase, so a proof with its PQ half stripped is rejected."""
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from cryptography.hazmat.primitives import serialization as ser
+        self._hybrid = hybrid_signer
+        if hybrid_signer is not None:
+            if private_key is not None:
+                raise ValueError("pass either private_key or hybrid_signer, not both")
+            self._kp = hybrid_keypair or hybrid_signer.generate_keypair()
+            self.public_key = self._kp.classical_public_key
+            self.pq_public_key = self._kp.pq_public_key
+            self._sk = None
+            return
         self._sk = private_key or Ed25519PrivateKey.generate()
         self.public_key = self._sk.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+        self.pq_public_key = None
+
+    def _hybrid_scheme(self) -> str:
+        c = self._hybrid.config
+        return f"{c.classical_signing.value}+{c.signing_algorithm.value}".lower()
 
     def generate_execution_proof(self, message_hash: str,
                                   evl_steps: list[dict]) -> dict:
@@ -859,7 +878,14 @@ class VerifiableEVL:
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "signer_public_key": self.public_key.hex(),
         }
-        proof["signature"] = self._sk.sign(_proof_signing_input(proof)).hex()
+        if self._hybrid is not None:
+            proof["scheme"] = self._hybrid_scheme()
+            sig = self._hybrid.sign(self._kp, _proof_signing_input(proof))
+            proof["signature"] = sig.classical_signature.hex()
+            proof["pq_signature"] = sig.pq_signature.hex()
+            proof["pq_public_key"] = self.pq_public_key.hex()
+        else:
+            proof["signature"] = self._sk.sign(_proof_signing_input(proof)).hex()
         return proof
 
     DEFAULT_MAX_AGE_SECONDS = 300
@@ -870,7 +896,9 @@ class VerifiableEVL:
                                expected_message_hash: str | None = None,
                                expected_step_names=None,
                                max_age_seconds: float | None = DEFAULT_MAX_AGE_SECONDS,
-                               now: float | None = None) -> bool:
+                               now: float | None = None,
+                               trusted_pq_public_keys: list[bytes] | None = None,
+                               accept_legacy_ed25519: bool | None = None) -> bool:
         """Verify an EVL execution proof. Returns False on any inconsistency.
 
         Fails closed: `expected_message_hash` is REQUIRED (a proof is only
@@ -924,8 +952,35 @@ class VerifiableEVL:
             trusted = trusted_public_keys if trusted_public_keys is not None else [self.public_key]
             if not any(hmac.compare_digest(pk, bytes(t)) for t in trusted):
                 return False
-            Ed25519PublicKey.from_public_bytes(pk).verify(
-                bytes.fromhex(sig_hex), _proof_signing_input(proof))
+            if proof.get("scheme") or proof.get("pq_signature"):
+                if self._hybrid is None or proof.get("scheme") != self._hybrid_scheme():
+                    return False  # hybrid proof presented to a classical verifier (or wrong scheme)
+                pq_pk_hex = proof.get("pq_public_key")
+                trusted_pq = (trusted_pq_public_keys if trusted_pq_public_keys is not None
+                              else [self.pq_public_key])
+                if not isinstance(pq_pk_hex, str):
+                    return False
+                pq_pk = bytes.fromhex(pq_pk_hex)
+                if not any(hmac.compare_digest(pq_pk, bytes(t)) for t in trusted_pq):
+                    return False
+                from ocp.ethics.post_quantum import HybridKeyPair, HybridSignature
+                c = self._hybrid.config
+                ok, _ = self._hybrid.verify(
+                    HybridKeyPair(c.classical_signing, c.signing_algorithm, c.security_level,
+                                  pk, b"", pq_pk, b""),
+                    _proof_signing_input(proof),
+                    HybridSignature(c.classical_signing.value, c.signing_algorithm.value,
+                                    bytes.fromhex(sig_hex), bytes.fromhex(proof.get("pq_signature") or "")))
+                if not ok:
+                    return False
+            else:
+                if self._hybrid is not None:
+                    allow = (self._hybrid.config.effective_phase() < 3
+                             if accept_legacy_ed25519 is None else accept_legacy_ed25519)
+                    if not allow:
+                        return False  # classical-only proof no longer accepted
+                Ed25519PublicKey.from_public_bytes(pk).verify(
+                    bytes.fromhex(sig_hex), _proof_signing_input(proof))
             if max_age_seconds is not None:
                 ts = datetime.strptime(proof.get("timestamp"), "%Y-%m-%dT%H:%M:%SZ"
                                        ).replace(tzinfo=timezone.utc).timestamp()

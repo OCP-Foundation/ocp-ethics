@@ -13,6 +13,8 @@ pub mod constants;
 pub mod eal;
 pub mod evl;
 pub mod pur;
+#[cfg(feature = "pq")]
+pub mod pq;
 
 pub use consent::{
     ConsentError, ConsentManager, ConsentToken, ConsentValidator, ConsentVerifier, RevocationChecker,

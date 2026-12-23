@@ -206,11 +206,14 @@ class TestHumanApprovals:
         reg.add("k1", old, now - timedelta(days=10))
         reg.rotate("k1", "k2", new, now - timedelta(minutes=30))
         evl = build(hybrid_approval_verifier(s, {"op-001": reg}))
-        # approved 5 minutes ago -> the NEW key is the one that was active
-        ok = run(evl.validate(hybrid_approved(robotics_msg(), hybrid_signer(s, new))))
+        # Give each approval its own approved_at. Two approvals with identical signed bytes are, correctly,
+        # one approval: the second would be refused as a replay, not reach the key check. Coarse clocks
+        # (Windows) can give two calls the same millisecond, so the timestamps must be explicit.
+        # Both are after the rotation, so the NEW key is the one that was active.
+        ok = run(evl.validate(hybrid_approved(robotics_msg(), hybrid_signer(s, new), approved_at=iso_in(minutes=-2))))
         assert ok.status == "PASS"
         # the retired key signing an approval dated after the rotation is rejected
-        bad = run(evl.validate(hybrid_approved(robotics_msg(), hybrid_signer(s, old))))
+        bad = run(evl.validate(hybrid_approved(robotics_msg(), hybrid_signer(s, old), approved_at=iso_in(minutes=-1))))
         assert bad.status == "REJECT" and "signature invalid" in bad.reason
 
     def test_verifier_fails_closed_on_malformed_input(self):

@@ -11,6 +11,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./post-quantum": {
+      "types": "./dist/post-quantum.d.ts",
+      "default": "./dist/post-quantum.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -35,7 +39,21 @@
   "dependencies": {
     "@ocp/ethics": "file:../typescript"
   },
+  "peerDependencies": {
+    "@noble/post-quantum": "0.8.1",
+    "@noble/curves": "2.5.2"
+  },
+  "peerDependenciesMeta": {
+    "@noble/post-quantum": {
+      "optional": true
+    },
+    "@noble/curves": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@noble/curves": "2.5.2",
+    "@noble/post-quantum": "0.8.1",
     "@types/node": "^24.0.0",
     "typescript": "~5.9.3"
   }

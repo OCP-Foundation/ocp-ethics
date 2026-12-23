@@ -54,6 +54,24 @@ named issuer and MUST reject a token whose signature is missing or empty.
 A verifier that has no signature verification capability MUST reject
 every token (fail closed).
 
+## Hybrid (post-quantum) signatures
+
+The signature member MAY instead carry a hybrid Ed25519 + ML-DSA (FIPS
+204) signature in the string form defined in specs/CANONICAL.md section
+3.3.1 (compact JSON, strict unpadded base64url fields). Both signatures
+cover the same bytes defined above. A verifier distinguishes the forms
+by the first character of the member: "{" is hybrid, a 128-character hex
+string is a legacy Ed25519 signature, and anything else MUST be
+rejected. The verifier's migration phase determines acceptance exactly
+as in CANONICAL.md 3.3.1; in particular a verifier MUST NOT fall back to
+the Ed25519 half when a post-quantum signature is present but invalid.
+
+Hybrid signatures carry no key identifier. A verifier that holds more
+than one issuer key MUST select candidate keys using the token's
+issued_at member, which is inside the signed content, and MUST NOT use
+the unsigned signedAt member of the signature for that purpose. See
+specs/PQ-KEY-MANAGEMENT.md.
+
 # Validation Rules
 
 A verifier validating a token for a domain MUST reject it unless all of
@@ -116,3 +134,13 @@ which issuer keys they trust. Implementations of this document have
 not been security audited. Because tokens are
 bearer artifacts, issuers SHOULD set audience whenever the relying party
 is known, to prevent replay at other parties.
+
+Consent tokens can remain relevant for years. An Ed25519-only signature
+could be forged once a sufficiently large quantum computer exists, and
+signed tokens can be collected today for that purpose. Issuers that need
+long-term assurance SHOULD use hybrid signatures. A verifier that still
+accepts legacy Ed25519-only tokens gains no protection against forgery by
+a quantum attacker, because the attacker can present a forged token in
+legacy form; protection starts when the verifier rejects legacy
+signatures (phase 3 in specs/CANONICAL.md). When that happens is a
+deployment decision.

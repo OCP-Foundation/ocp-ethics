@@ -79,6 +79,44 @@ cannot be swapped or stripped without breaking the chain. The signature
 algorithm/encoding is opaque to the canonical hash (hex of Ed25519 in the
 reference SDK).
 
+#### 3.3.1 Hybrid (post-quantum) signature string
+
+A signature string MAY instead be a hybrid Ed25519 + ML-DSA (FIPS 204) signature:
+compact JSON with sorted keys, no whitespace, no more than 65536 characters:
+
+```json
+{"classicalAlgorithm":"Ed25519","classicalSignature":"<base64url, 64 bytes>",
+ "postQuantumAlgorithm":"ML-DSA-65","postQuantumSignature":"<base64url, 3309 bytes for ML-DSA-65>",
+ "signedAt":"<RFC 3339>","transitionMode":"hybrid","type":"OcpHybridSignature2026"}
+```
+
+The two signature fields are RFC 4648 section 5 base64url, **unpadded and strict**: a decoder MUST reject
+padding (`=`), characters outside `A-Za-z0-9-_`, whitespace, a length of 1 mod 4, and non-canonical
+encodings (non-zero unused trailing bits), so every byte string has exactly one valid encoding. An empty
+field means "absent", and so does a missing member; a member that is present but not a string (including JSON `null`) makes the
+whole signature invalid. Both signatures cover the same bytes (the signing input above), with an empty FIPS 204
+context string. A verifier distinguishes the forms by the first character: `{` means hybrid;
+a bare 128-character hex string is a legacy Ed25519 signature. Anything else is invalid.
+
+Verification follows the verifier's migration phase and MUST fail closed on any malformed input:
+
+| Phase | Hybrid signature accepted when | Legacy Ed25519 accepted |
+|-------|--------------------------------|-------------------------|
+| 0 | Ed25519 half valid | yes |
+| 1 | BOTH halves valid | yes |
+| 2 | ML-DSA half valid (Ed25519-only only if explicitly configured AND the PQ half is absent) | yes |
+| 3 | ML-DSA half valid | no |
+
+A verifier MUST reject a hybrid signature whose `postQuantumAlgorithm` or `classicalAlgorithm`
+differs from the one it is configured for, and MUST NOT fall back to the classical half when a PQ
+signature is present but invalid. Legacy acceptance MAY be overridden by explicit policy.
+Conformance vectors: `sdk/test-vectors/hybrid_signature_vectors.json` (signed by Python) plus
+`hybrid_signature_vectors_typescript.json`, `hybrid_signature_vectors_rust.json` and `hybrid_signature_vectors_go.json`, which are signed by those SDKs and verified by the others.
+
+A verifier MUST refuse an Ed25519 public key that is a small-order point or a non-canonical encoding (y >= 2^255-19): with
+such a key a signature can be forged, and some libraries accept it (Python/OpenSSL and Go's standard library do). The 14
+encodings are listed in `sdk/test-vectors/ed25519_weak_key_vectors.json`; every SDK must reject all of them.
+
 ### 3.4 Chain verification
 
 A verifier MUST: (a) check each `prev_hash` against the recomputed hash of the

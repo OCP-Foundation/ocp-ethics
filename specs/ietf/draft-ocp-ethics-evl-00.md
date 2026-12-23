@@ -174,6 +174,15 @@ chain linkage, every signature (a missing signature is a failure when a
 verifier key is configured) and the head and length against a pinned
 anchor; without an anchor, truncation of the log tail cannot be detected.
 
+An entry signature MAY be a hybrid Ed25519 + ML-DSA signature as defined
+in specs/CANONICAL.md section 3.3.1. When a node rotates its signing key,
+a verifier MUST select the candidate keys using the entry's timestamp
+(part of the signed content), never the unsigned signedAt member, so that
+entries written before a rotation continue to verify. A key reported as
+compromised MUST be rejected for all entries unless the verifier has
+independent evidence (for example a pinned anchor) that the entries
+pre-date the compromise. See specs/PQ-KEY-MANAGEMENT.md.
+
 # Security Considerations
 
 Detection in step 1 is heuristic and operates on what a message declares
@@ -181,6 +190,11 @@ Detection in step 1 is heuristic and operates on what a message declares
 content. A sender that mislabels a message is not detected by the EVL
 alone. Implementations of this document have not
 been security audited.
+
+The audit log and consent tokens are long-lived signed records, so they
+are exposed to "harvest now, forge later" attacks on Ed25519. Hybrid
+signatures (see Audit Record) mitigate this for the signed records only;
+they do not make transport security (TLS) post-quantum.
 
 The EVL is a defense-in-depth mechanism. It does not replace transport
 security (TLS 1.3), message signing (Ed25519), or privacy validation

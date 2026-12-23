@@ -5,6 +5,7 @@ Ref: OCP Ethics Bible v2.1 §35, §4, Appendix K
 from __future__ import annotations
 from datetime import datetime, timezone
 from enum import Enum
+import re
 
 class EVLCode(str, Enum):
     """Ethics Validation Layer rejection codes."""
@@ -248,6 +249,9 @@ def utc_now_timestamp() -> str:
     return format_timestamp(datetime.now(timezone.utc))
 
 
+_FRACTION = re.compile(r"\.(\d+)(?=[+-]\d{2}:\d{2}$|$)")
+
+
 def parse_timestamp(value) -> datetime | None:
     """Parse ISO-8601 (trailing ``Z`` accepted) into an *aware* UTC datetime.
     Returns None for malformed input or naive (timezone-less) values."""
@@ -256,6 +260,9 @@ def parse_timestamp(value) -> datetime | None:
     s = ascii_strip(value)
     if s[-1] in "zZ":
         s = s[:-1] + "+00:00"
+    # Python < 3.11 accepts fractional seconds only with exactly 3 or 6 digits; RFC 3339 allows any
+    # number. Pad or truncate to 6 digits so every supported Python parses the same values.
+    s = _FRACTION.sub(lambda m: "." + (m.group(1) + "000000")[:6], s, count=1)
     try:
         dt = datetime.fromisoformat(s)
     except ValueError:

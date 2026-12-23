@@ -22,7 +22,7 @@ _OBSERVABILITY = ["opentelemetry-api>=1.20,<2", "opentelemetry-sdk>=1.20,<2"]
 _STORAGE = ["sqlalchemy>=2.0,<3", "psycopg2-binary>=2.9,<3"]
 _YAML = ["pyyaml>=6.0,<7"]
 _ML = ["numpy>=1.26"]
-_TEST = ["pytest>=8.0", "pytest-asyncio>=0.23", "cryptography>=49.0"]
+_TEST = ["pytest>=8.0", "pytest-asyncio>=0.23", "cryptography>=49.0", "jsonschema>=4.18", "referencing>=0.30", "rfc3339-validator>=0.1", "pyyaml>=6.0,<7"]
 
 setup(
     name="ocp-ethics",

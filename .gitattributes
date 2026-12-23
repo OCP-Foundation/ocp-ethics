@@ -1,0 +1,2 @@
+# Go source must keep LF endings so gofmt checks pass on Windows runners.
+sdk/go/**/*.go text eol=lf

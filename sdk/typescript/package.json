@@ -28,7 +28,7 @@
     "clean": "node -e \"for (const d of ['dist','.test-dist']) require('fs').rmSync(d,{recursive:true,force:true})\"",
     "build": "tsc -p tsconfig.json",
     "pretest": "node -e \"require('fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.test.json",
-    "test": "node --test \".test-dist/test/**/*.test.js\"",
+    "test": "node scripts/run-tests.mjs",
     "gen:pq-vectors": "tsc -p tsconfig.test.json && node .test-dist/test/gen-pq-vectors.js",
     "prepublishOnly": "npm run clean && npm run build"
   },

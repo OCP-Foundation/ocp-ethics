@@ -32,7 +32,7 @@
     "prebuild": "npm run build:deps",
     "build": "tsc -p tsconfig.json",
     "pretest": "npm run build:deps && node -e \"require('fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.test.json",
-    "test": "node --test \".test-dist/test/**/*.test.js\"",
+    "test": "node scripts/run-tests.mjs",
     "prepublishOnly": "npm run clean && npm run build"
   },
   "license": "MIT",

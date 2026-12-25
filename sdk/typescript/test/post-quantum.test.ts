@@ -99,8 +99,8 @@ test('signHybrid -> verifyHybrid round trip in every phase, with public keys onl
   const parsed = JSON.parse(sig);
   assert.deepEqual(Object.keys(parsed), Object.keys(parsed).slice().sort());          // sorted keys
   assert.equal(parsed.type, HYBRID_TYPE);
-  assert.equal(parsed.transitionMode, 'hybrid');
-  assert.equal(JSON.parse(signHybrid(msg, kp, { phase: 3 })).transitionMode, 'pq_only');
+  assert.equal(parsed.transitionMode, 'pq_only');                                        // strict default (phase 3)
+  assert.equal(JSON.parse(signHybrid(msg, kp, { phase: 1 })).transitionMode, 'hybrid');
   assert.ok(sig.length < 5000 && !sig.includes('='));                                   // base64url, unpadded
 });
 
@@ -155,5 +155,14 @@ test('every small-order / non-canonical Ed25519 public key is refused (shared ve
     for (const phase of [0, 1, 2] as const) {
       assert.equal(verifyHybrid(msg, W.signature_hex, key, { phase, acceptLegacyEd25519: true }), false, `${k} at phase ${phase}`);
     }
+  }
+});
+
+// Test plan B9/D1: the DEFAULT policy (no phase given) gives the phase-3 verdict on every phase-3 vector.
+test('default policy matches every phase-3 vector', { skip }, () => {
+  const p3 = V.cases.filter((c: any) => c.phase === 3 && c.accept_legacy_ed25519 === null);
+  assert.ok(p3.length >= 5 && new Set(p3.map((c: any) => c.expected)).size === 2);
+  for (const c of p3) {
+    assert.equal(verifyHybrid(Buffer.from(c.message_hex, 'hex'), c.signature, KEY), c.expected, c.id);
   }
 });

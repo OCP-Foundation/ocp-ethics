@@ -440,7 +440,11 @@ impl EAL {
         if let Some(signer) = &self.signer {
             let bytes = entry.signing_bytes()?;
             let sig = signer.sign(&bytes).map_err(EalError::Sign)?;
-            entry.signature = if sig.is_empty() { None } else { Some(sig) };
+            if sig.is_empty() {
+                // A signer that "succeeds" with nothing must not silently produce an unsigned entry.
+                return Err(EalError::Sign("signer returned an empty signature; entry not written".to_string()));
+            }
+            entry.signature = Some(sig);
         }
         let new_hash = entry.compute_hash()?; // also validates canonical types
         st.chain.push(entry.clone());

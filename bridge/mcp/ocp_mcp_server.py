@@ -15,6 +15,7 @@ feature has no node route, the tool returns an MCP tool error (isError: true)
 saying so - never a made-up "queued" / "initiated" status.
 """
 import asyncio
+import inspect
 import json
 import sys
 import uuid
@@ -33,6 +34,12 @@ INTERNAL_ERROR = -32603
 
 class NodeClientError(Exception):
     pass
+
+
+async def _maybe_await(value):
+    if inspect.isawaitable(value):
+        return await value
+    return value
 
 
 LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -73,16 +80,23 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class HttpNodeClient:
     """Minimal JSON-over-HTTP client for an OCP node. Paths are fixed by the server, never by tool input."""
 
-    def __init__(self, base_url: str, allowed_hosts=None, timeout: float = 10.0):
+    def __init__(self, base_url: str, allowed_hosts=None, timeout: float = 10.0, auth_token: str = None):
         self.base_url = validate_node_url(base_url, allowed_hosts)
         self.timeout = timeout
+        # Optional bearer credential for the node. Only ever sent to the validated base URL
+        # (https, or loopback http), and never echoed in errors.
+        if auth_token is not None and (not isinstance(auth_token, str) or not auth_token
+                                       or "\r" in auth_token or "\n" in auth_token):
+            raise ValueError("auth_token must be a non-empty single-line string")
+        self._auth_token = auth_token
         self._opener = urllib.request.build_opener(_NoRedirect)
 
     def request(self, method: str, path: str, payload=None) -> dict:
         data = json.dumps(payload).encode() if payload is not None else None
-        req = urllib.request.Request(self.base_url + path, data=data, method=method,
-                                     headers={"Content-Type": "application/json",
-                                              "Accept": "application/json"})
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if self._auth_token:
+            headers["Authorization"] = f"Bearer {self._auth_token}"
+        req = urllib.request.Request(self.base_url + path, data=data, method=method, headers=headers)
         try:
             with self._opener.open(req, timeout=self.timeout) as resp:
                 body = resp.read(1_000_000)
@@ -199,10 +213,23 @@ class OCPMCPServer:
     ]
 
     def __init__(self, ocp_node_url: str = None, node_client=None, evl=None, eal=None,
-                 sender_id: str = None, allowed_hosts=None):
+                 sender_id: str = None, allowed_hosts=None, node_auth_token: str = None,
+                 allowed_bond_permissions=None, bond_approver=None):
+        """``node_auth_token``: bearer credential sent to the node by the built-in HTTP client.
+        ``allowed_bond_permissions``: permission names ``ocp_bond`` may request (default deny: none, so a
+        model-supplied ``permissions`` object must be empty). ``bond_approver``: optional callable
+        ``(peer_id, permissions) -> bool`` (sync or async), e.g. a human confirmation; a bond is sent only if it
+        returns True. The tool arguments come from a model and may be prompt-injected, so neither the peer nor the
+        permissions are trusted."""
         self.ocp_node_url = validate_node_url(ocp_node_url, allowed_hosts) if ocp_node_url else None
         if node_client is None and self.ocp_node_url:
-            node_client = HttpNodeClient(self.ocp_node_url, allowed_hosts)
+            node_client = HttpNodeClient(self.ocp_node_url, allowed_hosts, auth_token=node_auth_token)
+        if allowed_bond_permissions is not None and (
+                isinstance(allowed_bond_permissions, (str, bytes))
+                or not all(isinstance(p, str) for p in allowed_bond_permissions)):
+            raise ValueError("allowed_bond_permissions must be a collection of permission names")
+        self.allowed_bond_permissions = frozenset(allowed_bond_permissions or ())
+        self.bond_approver = bond_approver
         self.node_client = node_client
         self.evl = evl
         self.eal = eal
@@ -322,8 +349,23 @@ class OCPMCPServer:
         if name == "ocp_bond":
             if self.node_client is None:
                 return self._not_configured("No OCP node configured; bond request was NOT sent")
-            payload = {"peer_id": args["peer_id"], "permissions": args.get("permissions") or {}}
-            return self._node("POST", "/ocp/v1/bonds", payload)
+            peer_id = args["peer_id"]
+            permissions = args.get("permissions") or {}
+            if (len(peer_id) > 256 or not peer_id.startswith("did:")
+                    or any(c.isspace() or ord(c) < 32 for c in peer_id)):
+                return {"error": "invalid_peer_id", "message": "peer_id must be a DID (did:...) with no whitespace; bond NOT sent"}, True
+            denied = sorted(str(k) for k in permissions if k not in self.allowed_bond_permissions)
+            if denied:
+                return {"error": "permission_not_allowed",
+                        "message": f"bond permissions not allowed by this bridge: {denied}; bond NOT sent"}, True
+            if self.bond_approver is not None:
+                try:
+                    approved = await _maybe_await(self.bond_approver(peer_id, dict(permissions)))
+                except Exception:
+                    approved = False
+                if approved is not True:
+                    return {"error": "bond_not_approved", "message": "bond was not approved; NOT sent"}, True
+            return self._node("POST", "/ocp/v1/bonds", {"peer_id": peer_id, "permissions": dict(permissions)})
 
         if name == "ocp_consensus_initiate":
             return self._not_configured("Consensus initiation is not implemented by this bridge; no vote was started")

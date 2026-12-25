@@ -129,7 +129,7 @@ def robotics_msg():
 def build(approval_verifier):
     pur = PUR()
     pur.load_defaults()
-    return EVL(pur=pur, eal=EAL("node-t"),
+    return EVL(pur=pur, eal=EAL("node-t", insecure_allow_unsigned=True),
                consent_mgr=ConsentManager(verifier=lambda t: False),
                cascade_breaker=CascadeCircuitBreaker(), approval_verifier=approval_verifier)
 

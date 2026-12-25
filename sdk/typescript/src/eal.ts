@@ -369,7 +369,11 @@ export class EAL {
       });
       if (this.signer) {
         const sig = await this.signer(entrySigningBytes(entry));
-        if (sig) entry.signature = sig;
+        if (typeof sig !== 'string' || sig === '') {
+          // A signer that "succeeds" with nothing must not silently produce an unsigned entry.
+          throw new Error('EAL signer returned an empty or non-string signature; entry not written');
+        }
+        entry.signature = sig;
       }
       const newHash = computeEntryHash(entry); // also validates canonical types
 

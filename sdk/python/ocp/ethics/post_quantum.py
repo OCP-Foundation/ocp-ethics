@@ -20,10 +20,12 @@ PUR signing, consent token signing, human approval signing,
 bond signatures, DID key material, key exchange.
 """
 from __future__ import annotations
-import hashlib, hmac, os
+import hashlib, hmac, logging, os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+
+_log = logging.getLogger(__name__)
 
 class PQAlgorithm(str, Enum):
     ML_KEM_512="ML-KEM-512"; ML_KEM_768="ML-KEM-768"; ML_KEM_1024="ML-KEM-1024"
@@ -155,7 +157,7 @@ def _parse_ts(value: str) -> datetime:
 
 @dataclass
 class PQMigrationConfig:
-    phase: int = 1
+    phase: int = 3  # strict by default: a valid ML-DSA signature is required; legacy Ed25519-only is rejected
     signing_algorithm: PQAlgorithm = PQAlgorithm.ML_DSA_65
     fallback_signing: PQAlgorithm = PQAlgorithm.SLH_DSA_128F
     classical_signing: ClassicalAlgorithm = ClassicalAlgorithm.ED25519
@@ -167,6 +169,9 @@ class PQMigrationConfig:
     def __post_init__(self):
         if self.phase not in (0, 1, 2, 3):
             raise ValueError(f"invalid migration phase: {self.phase!r}")
+        if self.phase < 3:
+            _log.warning("post-quantum migration phase %d selected explicitly: legacy/forged classical "
+                         "signatures are NOT fully rejected (strict default is phase 3)", self.phase)
     def effective_phase(self):
         if self.require_pq_after:
             try:

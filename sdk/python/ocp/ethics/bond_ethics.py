@@ -62,15 +62,18 @@ class BondEthicsExtension:
         if not isinstance(ethics, dict):
             return False, ["permissions.ethics must be an object"]
 
-        # Check IP ownership
+        # The ethics block is REQUIRED: a bond without it (including `{}`) is not valid.
         ip = ethics.get("ip_ownership")
-        if ip and ip not in _IP_VALUES:
-            issues.append(f"Invalid ip_ownership: {ip}")
+        if ip not in _IP_VALUES:
+            issues.append(f"Missing or invalid ip_ownership: {ip!r}")
 
-        # Check indemnification
         ind = ethics.get("indemnification")
-        if ind and ind not in _INDEMNITY_VALUES:
-            issues.append(f"Invalid indemnification: {ind}")
+        if ind not in _INDEMNITY_VALUES:
+            issues.append(f"Missing or invalid indemnification: {ind!r}")
+
+        for flag in ("dual_use_acknowledgment", "power_dynamics_review"):
+            if not isinstance(ethics.get(flag), bool):
+                issues.append(f"Missing or non-boolean {flag}")
 
         # Check for dissolution penalties (prohibited)
         if bond_record.get("dissolution_penalty"):

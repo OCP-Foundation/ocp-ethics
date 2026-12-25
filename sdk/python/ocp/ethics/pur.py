@@ -23,7 +23,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any, Callable
 from ocp.ethics.constants import (
-    EVLCode, domains_matching,
+    EVLCode, domains_matching, is_actuating_message_type,
     extract_capabilities, extract_domains, normalize_tag, normalize_tags,
 )
 
@@ -337,7 +337,7 @@ class PUR:
         return False
 
     def _check_parallel_aligned_tasks(self, p, ctx) -> bool:
-        if ctx.message.get("message_type") != "task_request":
+        if not is_actuating_message_type(ctx.message.get("message_type")):
             return False
         if not domains_matching(ctx.domains, COMPETITION_DOMAINS):
             return False

@@ -291,6 +291,19 @@ func RegulatedDomainsIn(domains []string) []string {
 }
 
 // PhysicalDomainsIn returns the physical-actuator domains among domains.
+// NonActuatingMessageTypes are message types that carry information or lifecycle notices and cannot by
+// themselves ask a receiver to DO something. Every other type (task_request, unknown or differently
+// spelled types) is treated as actuating, so the human-approval gate fails closed. Mirrors sdk/python.
+var NonActuatingMessageTypes = map[string]bool{
+	"knowledge_share": true, "status": true, "cascade": true, "bond_revoke": true, "decommission_notice": true,
+	"ethics_report": true, "ethics_appeal": true, "pur_update": true, "sanctions_screen": true, "cascade_alert": true,
+}
+
+// IsActuatingMessageType is true unless messageType (ASCII-stripped, lowercased) is a known non-actuating type.
+func IsActuatingMessageType(messageType string) bool {
+	return !NonActuatingMessageTypes[NormalizeTag(messageType)]
+}
+
 func PhysicalDomainsIn(domains []string) []string {
 	return DomainsMatching(domains, PhysicalActuatorDomains)
 }

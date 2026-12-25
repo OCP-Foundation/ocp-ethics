@@ -27,10 +27,13 @@ import copy
 import hashlib
 import inspect
 import json
+import logging
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
 from ocp.ethics.constants import format_timestamp, utc_now_timestamp, parse_timestamp
+
+logger = logging.getLogger(__name__)
 from ocp.ethics.exceptions import EALIntegrityError
 
 GENESIS_HASH = "0" * 64
@@ -185,7 +188,8 @@ class EAL:
         await eal.log(message_id=..., evl_result=result)
         entries = await eal.query(sender="did:ocp:...", limit=100)
 
-    ``signer``:   fn(bytes) -> str (sync or async)
+    ``signer``:   fn(bytes) -> str (sync or async). REQUIRED unless ``insecure_allow_unsigned=True``
+                  (tests only); use ``PostQuantumSuite.eal(node_id)`` for hybrid signing.
     ``verifier``: fn(bytes, signature: str) -> bool (sync or async). When set,
                   ``verify_chain`` requires every entry to carry a valid signature.
     ``storage``:  object with ``async append(entry)`` and optionally
@@ -193,7 +197,15 @@ class EAL:
                   Call ``await eal.load()`` at startup (``log`` does it lazily).
     """
 
-    def __init__(self, node_id: str, signer=None, storage=None, verifier=None):
+    def __init__(self, node_id: str, signer=None, storage=None, verifier=None, *,
+                 insecure_allow_unsigned: bool = False):
+        if signer is None:
+            if not insecure_allow_unsigned:
+                raise ValueError(
+                    "EAL requires a signer: every entry must be signed (hybrid Ed25519+ML-DSA by default). "
+                    "Pass signer=suite.sign (see PostQuantumSuite / suite.eal(node_id)). "
+                    "For tests only, insecure_allow_unsigned=True writes unsigned entries.")
+            logger.warning("EAL %s created with insecure_allow_unsigned=True: entries will NOT be signed", node_id)
         self.node_id = node_id
         self.signer = signer
         self.verifier = verifier
@@ -258,7 +270,10 @@ class EAL:
             )
             if self.signer:
                 sig = await _maybe_await(self.signer(entry.signing_bytes()))
-                entry.signature = sig or None
+                if not isinstance(sig, str) or not sig:
+                    # A signer that "succeeds" with nothing must not silently produce an unsigned entry.
+                    raise ValueError("EAL signer returned an empty or non-string signature; entry not written")
+                entry.signature = sig
             new_hash = entry.compute_hash()  # also validates canonical types
 
             # Persist first: if storage fails nothing in memory changes.

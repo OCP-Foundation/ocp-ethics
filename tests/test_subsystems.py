@@ -180,9 +180,23 @@ class TestModelCollapse:
 class TestSanctions:
     @pytest.mark.asyncio
     async def test_clear_entity(self):
-        s = SanctionsScreener()
+        s = SanctionsScreener(require_full_coverage=False)   # explicit opt-in to partial coverage
         result = await s.screen("CleanCorp")
-        assert result.cleared
+        assert result.cleared and not result.complete
+
+    @pytest.mark.asyncio
+    async def test_default_never_clears_without_full_list_coverage(self):
+        result = await SanctionsScreener().screen("CleanCorp")
+        assert not result.cleared and not result.complete
+        assert result.unchecked_lists == ["OFAC_SDN", "EU_CONSOLIDATED", "UN_SECURITY_COUNCIL"]
+
+    @pytest.mark.asyncio
+    async def test_look_alike_letters_do_not_evade_the_blocklist(self):
+        s = SanctionsScreener(require_full_coverage=False)
+        s.add_to_blocklist("Aeroflot")
+        for variant in ("Аeroflot", "Aerоflot", "Aеroflot", "AEROFLOT", "Aеrоflоt"):
+            r = await s.screen(variant)
+            assert not r.cleared and "LOCAL_BLOCKLIST" in r.matches, variant
 
     @pytest.mark.asyncio
     async def test_blocked_entity(self):

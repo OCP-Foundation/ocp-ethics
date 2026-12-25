@@ -9,9 +9,12 @@ Properties:
     and never charges twice.
   * Ledger keeps per-(agent, currency) balances; a payment debits the payer and
     credits the payee in one step (no cross-currency arithmetic, no overdraft).
-  * The monthly cap is controlled by the PAYER (``set_spend_cap``), never by
-    counterparty-supplied terms, and is evaluated over the real calendar month
-    (UTC) per currency.
+  * Spend limits are controlled by the PAYER, never by counterparty-supplied terms.
+    A paid exchange is REJECTED (``no_spend_limit_configured``) unless the payer has set a
+    per-exchange maximum (``set_max_exchange_price``) or a monthly cap (``set_spend_cap``)
+    in that currency: the payee names the price, so without a payer limit a payee could
+    charge the payer's whole balance in one exchange. The per-exchange maximum is checked
+    on every payment; the monthly cap is evaluated over the real calendar month (UTC).
   * A paid exchange is ``pending`` until a SettlementProvider confirms it. The
     default provider is an explicit in-memory *test* provider that stays
     pending until ``confirm()`` is called. A failed settlement reverses the
@@ -145,6 +148,7 @@ class CommerceManager:
         self._by_message: dict[str, str] = {}
         self._balances: dict[tuple[str, str], Decimal] = {}
         self._caps: dict[tuple[str, str], Decimal] = {}
+        self._max_price: dict[tuple[str, str], Decimal] = {}
         import asyncio
         self._lock = asyncio.Lock()
 
@@ -173,6 +177,17 @@ class CommerceManager:
             self._caps.pop(key, None)
         else:
             self._caps[key] = amt
+
+    def set_max_exchange_price(self, payer: str, amount, currency: str = "USD"):
+        """Payer-controlled maximum price of ONE exchange in one currency. amount == 0 removes it."""
+        amt = to_decimal(amount, "max_exchange_price")
+        if amt < 0:
+            raise ValueError("max exchange price must be >= 0")
+        key = (payer, currency.upper())
+        if amt == 0:
+            self._max_price.pop(key, None)
+        else:
+            self._max_price[key] = amt
 
     def _month_spend(self, payer: str, currency: str, now: datetime) -> Decimal:
         total = Decimal("0")
@@ -245,9 +260,14 @@ class CommerceManager:
             self._by_message[message_id] = rec.payment_id
             return rec
 
+        max_price = self._max_price.get((payer, currency))
+        cap = self._caps.get((payer, currency))
+        if max_price is None and cap is None:
+            return rej("no_spend_limit_configured", amount)
+        if max_price is not None and amount > max_price:
+            return rej("exceeds_max_exchange_price", amount)
         if self.get_balance(payer, currency) < amount:
             return rej("insufficient_funds", amount)
-        cap = self._caps.get((payer, currency))
         if cap is not None and self._month_spend(payer, currency, now) + amount > cap:
             return rej("monthly_cap_exceeded", amount)
 

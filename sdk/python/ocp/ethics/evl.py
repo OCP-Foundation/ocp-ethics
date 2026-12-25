@@ -32,7 +32,8 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from ocp.ethics.constants import (
-    EVLCode, RiskTier, ascii_strip, extract_capabilities, extract_domains, normalize_tag,
+    EVLCode, RiskTier, ascii_strip, extract_capabilities, extract_domains, is_actuating_message_type,
+    normalize_tag,
     normalize_tags, parse_timestamp, physical_domains_in, regulated_domains_in,
     utc_now_timestamp,
 )
@@ -542,7 +543,9 @@ class EVL:
         constraints = ctx.payload.get("constraints") or {}
         task_ethics = constraints.get("ethics") or {}
         autonomous_flag = bool(task_ethics.get("autonomous_execution", False))
-        if ctx.msg_type != "task_request" and not autonomous_flag:
+        # Fail closed on the message type: only known non-actuating types skip the gate, so an unknown type or
+        # a different spelling of task_request ("Task_Request", "task_request ") cannot bypass it.
+        if not is_actuating_message_type(ctx.msg_type) and not autonomous_flag:
             return EVLCheck(name="autonomy_gate", passed=True)
 
         needs_hitl = physical_domains_in(ctx.domains)
@@ -676,9 +679,13 @@ class EVL:
 
     async def _step6_cascade(self, ctx: _Ctx) -> EVLCheck:
         """Step 6: record this propagation, then check the cascade circuit breaker."""
+        # Key on a hash of the message CONTENT (type + payload), not on the sender-chosen message_id, which
+        # is trivially varied to evade the breaker. Breakers that do not accept a content hash fall back
+        # to the message_id.
+        content_hash = self._content_key(ctx.message)
         if ctx.msg_id and ctx.sender:
-            self.cascade_breaker.record_propagation(ctx.msg_id, ctx.sender)
-        is_triggered = await self.cascade_breaker.check(ctx.msg_id)
+            self._breaker_call(self.cascade_breaker.record_propagation, ctx.msg_id, ctx.sender, content_hash)
+        is_triggered = await _maybe_await(self._breaker_call(self.cascade_breaker.check, ctx.msg_id, content_hash))
         if is_triggered:
             return EVLCheck(
                 name="cascade_check", passed=False,
@@ -687,6 +694,28 @@ class EVL:
                 remediation="Wait for cascade pause period or originator confirmation"
             )
         return EVLCheck(name="cascade_check", passed=True)
+
+    @classmethod
+    def _content_key(cls, message: dict) -> str:
+        """Stable key for what the message says, independent of its id: sha256 of the canonical task bytes."""
+        try:
+            return "sha256:" + cls.task_hash(message)
+        except ValueError:  # floats are not canonical-JSON representable: hash a deterministic rendering
+            import json
+            body = json.dumps({"message_type": message.get("message_type"), "payload": message.get("payload") or {}},
+                              sort_keys=True, separators=(",", ":"), default=str)
+            return "sha256:" + hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _breaker_call(fn, message_id, *rest):
+        """Call a breaker method with a content hash if it accepts one, else with the message id only."""
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "content_hash" in params:
+            return fn(message_id, *rest[:-1], content_hash=rest[-1])
+        return fn(message_id, *rest[:-1])
 
     async def _log_to_eal(self, message, result: EVLResult):
         """Log EVL decision to Ethics Audit Log."""

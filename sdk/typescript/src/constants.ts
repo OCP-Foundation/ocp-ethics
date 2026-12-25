@@ -203,6 +203,21 @@ export function regulatedDomainsIn(domains: Iterable<unknown>): Set<string> {
   return domainsMatching(domains, REGULATED_DOMAINS);
 }
 
+/**
+ * Message types that carry information or lifecycle notices and cannot by themselves ask a receiver to
+ * DO something. Every other type (task_request, unknown or differently spelled types) is treated as
+ * actuating, so the human-approval gate fails closed. Mirrors sdk/python constants.py.
+ */
+export const NON_ACTUATING_MESSAGE_TYPES: ReadonlySet<string> = new Set([
+  'knowledge_share', 'status', 'cascade', 'bond_revoke', 'decommission_notice',
+  'ethics_report', 'ethics_appeal', 'pur_update', 'sanctions_screen', 'cascade_alert',
+]);
+
+/** True unless `messageType` (ASCII-stripped, lowercased) is a known non-actuating type. */
+export function isActuatingMessageType(messageType: unknown): boolean {
+  return !NON_ACTUATING_MESSAGE_TYPES.has(normalizeTag(messageType));
+}
+
 export function physicalDomainsIn(domains: Iterable<unknown>): Set<string> {
   return domainsMatching(domains, PHYSICAL_ACTUATOR_DOMAINS);
 }

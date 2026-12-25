@@ -203,7 +203,8 @@ fn tampering_and_stripping_are_rejected() {
     let other = HybridKeyPair::generate(PqAlgorithm::MlDsa65).unwrap();
     let msg = b"entry bytes";
     let sig = sign_hybrid(msg, &kp, Phase::Hybrid).unwrap();
-    let policy = HybridPolicy::default();
+    // Phase 1 (both halves) is chosen explicitly: this test checks that either half breaking is fatal.
+    let policy = HybridPolicy::with_phase(Phase::Hybrid);
     assert!(verify_hybrid(msg, &sig, kp.public(), &policy));
     assert!(!verify_hybrid(b"entry byteZ", &sig, kp.public(), &policy));
     assert!(
@@ -240,7 +241,16 @@ fn tampering_and_stripping_are_rejected() {
         kp.public(),
         &policy
     ));
+    // Default (phase 3): a corrupt classical half does not matter (the PQ half decides, test plan B6),
+    // but a corrupt or missing PQ half is fatal.
+    let strict = HybridPolicy::default();
+    assert!(verify_hybrid(msg, &flip("classicalSignature", &d, 3), kp.public(), &strict));
+    assert!(!verify_hybrid(msg, &flip("postQuantumSignature", &d, 10), kp.public(), &strict));
     d["postQuantumSignature"] = json!("");
+    assert!(
+        !verify_hybrid(msg, &d.to_string(), kp.public(), &strict),
+        "PQ stripped, phase 3"
+    );
     assert!(
         !verify_hybrid(msg, &d.to_string(), kp.public(), &policy),
         "PQ stripped, phase 1"
@@ -406,7 +416,8 @@ impl XorShift {
 #[test]
 fn seeded_fuzz_never_panics_and_never_forges() {
     let kp = HybridKeyPair::from_seeds(&seed(5), &seed(6), PqAlgorithm::MlDsa65);
-    let policy = HybridPolicy::default();
+    // Explicit phase 1: any mutation of either half must be rejected.
+    let policy = HybridPolicy::with_phase(Phase::Hybrid);
     let sig = sign_hybrid(b"fuzz message", &kp, Phase::Hybrid).unwrap();
     let original = decode_hybrid_signature(&sig).unwrap();
     let alphabet: Vec<char> = "0123456789abcdef{}[]\":,\\ \u{0}\u{2028}zZ"
@@ -552,4 +563,53 @@ fn rust_signed_vectors_verify_in_rust_when_present() {
     if std::path::Path::new(&path).exists() {
         assert_eq!(run_file("hybrid_signature_vectors_rust.json"), 8);
     }
+}
+
+/// Test plan A8/B1/B5: the default policy is strict (phase 3) and rejects legacy Ed25519-only.
+#[test]
+fn default_policy_is_strict_phase_3() {
+    let policy = HybridPolicy::default();
+    assert_eq!(policy.phase, Phase::PqOnly);
+    assert_eq!(policy.accept_legacy_ed25519, None);
+    let kp = HybridKeyPair::from_seeds(&seed(10), &seed(20), PqAlgorithm::MlDsa65);
+    let legacy = hex(&ed25519_dalek::SigningKey::from_bytes(&seed(10))
+        .sign(b"data")
+        .to_bytes());
+    assert!(!verify_hybrid(b"data", &legacy, kp.public(), &policy));
+    let good = sign_hybrid(b"data", &kp, Phase::PqOnly).unwrap();
+    assert!(verify_hybrid(b"data", &good, kp.public(), &policy));
+    // Explicit downgrade is still possible and visible in code (B7/B8).
+    assert!(verify_hybrid(
+        b"data",
+        &legacy,
+        kp.public(),
+        &HybridPolicy::with_phase(Phase::Hybrid)
+    ));
+}
+
+/// Test plan B9/D1: the DEFAULT policy gives the phase-3 verdict on every phase-3 vector.
+#[test]
+fn default_policy_matches_phase_3_vectors() {
+    let mut n = 0;
+    for name in [
+        "hybrid_signature_vectors.json",
+        "hybrid_signature_vectors_typescript.json",
+    ] {
+        let v = load(name);
+        let key = public_of(&v);
+        for c in v["cases"].as_array().unwrap() {
+            if c["phase"].as_u64() != Some(3) || !c["accept_legacy_ed25519"].is_null() {
+                continue;
+            }
+            let got = verify_hybrid(
+                &unhex(c["message_hex"].as_str().unwrap()),
+                c["signature"].as_str().unwrap(),
+                &key,
+                &HybridPolicy::default(),
+            );
+            assert_eq!(got, c["expected"].as_bool().unwrap(), "{name}: {}", c["id"]);
+            n += 1;
+        }
+    }
+    assert!(n >= 8);
 }

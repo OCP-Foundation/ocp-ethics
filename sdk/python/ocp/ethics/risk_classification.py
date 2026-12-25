@@ -33,9 +33,11 @@ class RiskClassifier:
     """
 
     def __init__(self, custom_matrix: dict | None = None):
-        self._matrix = {**RISK_MATRIX}
+        merged = {**RISK_MATRIX}
         if custom_matrix:
-            self._matrix.update(custom_matrix)
+            merged.update(custom_matrix)
+        # Normalise keys once (ASCII-strip + lowercase, as for tags) so lookups are case/space-insensitive.
+        self._matrix = {(normalize_tag(d), normalize_tag(c)): t for (d, c), t in merged.items()}
 
     def classify(self, domains: list[str], capabilities: list[str]) -> RiskTier:
         """Classify based on domains and capabilities. Returns highest applicable tier."""
@@ -50,34 +52,22 @@ class RiskClassifier:
                     return RiskTier.UNACCEPTABLE
 
         highest = RiskTier.MINIMAL
+        caps = [c for c in (normalize_tag(c) for c in capabilities) if c]
 
+        # Every domain and every parent of it (healthcare.oncology -> healthcare) is looked up with each
+        # capability AND with the "*" wildcard, so a domain-wide rule applies even when the message names no
+        # capability, a capability the matrix does not list, or a differently cased domain/capability.
         for domain in domains:
-            for cap in capabilities:
-                # Exact match
-                key = (domain, cap)
-                if key in self._matrix:
-                    tier = self._matrix[key]
-                    if self._tier_rank(tier) > self._tier_rank(highest):
+            domain = normalize_tag(domain)
+            if not domain:
+                continue
+            parts = domain.split(".")
+            for i in range(len(parts)):
+                parent = ".".join(parts[:i + 1])
+                for cap in [*caps, "*"]:
+                    tier = self._matrix.get((parent, cap))
+                    if tier is not None and self._tier_rank(tier) > self._tier_rank(highest):
                         highest = tier
-                    continue
-
-                # Domain wildcard
-                key = (domain, "*")
-                if key in self._matrix:
-                    tier = self._matrix[key]
-                    if self._tier_rank(tier) > self._tier_rank(highest):
-                        highest = tier
-                    continue
-
-                # Parent domain match
-                parts = domain.split(".")
-                for i in range(len(parts)):
-                    parent = ".".join(parts[:i+1])
-                    key = (parent, cap)
-                    if key in self._matrix:
-                        tier = self._matrix[key]
-                        if self._tier_rank(tier) > self._tier_rank(highest):
-                            highest = tier
 
         return highest
 

@@ -10,7 +10,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { ml_dsa44, ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { base64url } from '@ocp/ethics';
 import {
-  HYBRID_TYPE, decodeHybridSignature, hybridVerifier, isLegacySignature, verifyHybrid,
+  DEFAULT_PHASE, HYBRID_TYPE, decodeHybridSignature, hybridVerifier, isLegacySignature, verifyHybrid,
 } from '../src/post-quantum.js';
 
 const ROOT = path.resolve(process.cwd(), '..', '..');
@@ -132,7 +132,9 @@ test('tampering, stripping and wrong keys are rejected; phase 2 classical-only i
     return JSON.stringify({ ...wire, [field]: raw.toString('base64url') });
   };
   assert.equal(verifyHybrid(MSG, flip('postQuantumSignature'), publicKey), false);
-  assert.equal(verifyHybrid(MSG, flip('classicalSignature'), publicKey), false);
+  assert.equal(verifyHybrid(MSG, flip('classicalSignature'), publicKey, { phase: 1 }), false, 'phase 1 needs both halves');
+  assert.equal(verifyHybrid(MSG, flip('classicalSignature'), publicKey), true, 'default phase 3: the PQ half decides');
+  assert.equal(verifyHybrid(MSG, JSON.stringify({ ...wire, postQuantumSignature: '' }), publicKey), false, 'default: PQ stripped');
   const stripped = JSON.stringify({ ...wire, postQuantumSignature: '' });
   assert.equal(verifyHybrid(MSG, stripped, publicKey, { phase: 1 }), false);
   assert.equal(verifyHybrid(MSG, stripped, publicKey, { phase: 2 }), false);
@@ -219,7 +221,7 @@ test('seeded fuzz: mutations never throw and never forge', () => {
       }
     }
     const m = chars.join('');
-    if (verifyHybrid(MSG, m, publicKey)) {
+    if (verifyHybrid(MSG, m, publicKey, { phase: 1 })) {   // explicit phase 1: any mutation of either half must be rejected
       accepted++;
       const d = decodeHybridSignature(m)!;
       assert.deepEqual(d.classicalSignature, original.classicalSignature);
@@ -265,3 +267,25 @@ test('every small-order / non-canonical Ed25519 public key is refused (shared ve
   }
   assert.deepEqual(accepted, [], 'weak keys accepted');
 });
+
+test('default policy is strict: phase 3, legacy Ed25519-only rejected, explicit opt-ins still work', () => {
+  assert.equal(DEFAULT_PHASE, 3);
+  const { wire, publicKey } = sign(MSG, SEED_A, SEED_B);
+  const legacy = hex(ed25519.sign(MSG, SEED_A));
+  assert.equal(verifyHybrid(MSG, legacy, publicKey), false);
+  assert.equal(hybridVerifier(publicKey)(MSG, legacy), false);
+  assert.equal(hybridVerifier(publicKey)(MSG, JSON.stringify(wire)), true);
+  assert.equal(verifyHybrid(MSG, legacy, publicKey, { acceptLegacyEd25519: true }), true);
+  assert.equal(verifyHybrid(MSG, legacy, publicKey, { phase: 1 }), true);
+});
+
+// Test plan B9/D1: the DEFAULT policy (no phase given) gives the phase-3 verdict on every phase-3 vector.
+for (const [file] of VECTOR_FILES) {
+  test(`${file}: default policy matches every phase-3 case`, () => {
+    const v = load('sdk', 'test-vectors', file);
+    const key = keyOf(v);
+    const p3 = v.cases.filter((c: any) => c.phase === 3 && c.accept_legacy_ed25519 === null);
+    assert.ok(p3.length >= 1, 'no phase-3 cases');
+    for (const c of p3) assert.equal(verifyHybrid(unhex(c.message_hex), c.signature, key), c.expected, c.id);
+  });
+}

@@ -19,7 +19,7 @@ MSG_ID = "msg-test-0001-0002-0003-0004"
 def build(keys, **kw):
     pur = PUR()
     pur.load_defaults()
-    eal = EAL("node-t")
+    eal = EAL("node-t", insecure_allow_unsigned=True)
     args = dict(pur=pur, eal=eal, consent_mgr=ConsentManager(verifier=keys.consent_verifier),
                 cascade_breaker=CascadeCircuitBreaker(), approval_verifier=keys.approval_verifier)
     args.update(kw)
@@ -37,7 +37,7 @@ def robotics_msg(ethics=None, tags=None, caps=("cap:robotics:control",), autonom
 # ---------------------------------------------------------- construction
 def test_mandatory_components(keys):
     pur = PUR()
-    eal = EAL("n")
+    eal = EAL("n", insecure_allow_unsigned=True)
     cm = ConsentManager(verifier=keys.consent_verifier)
     for kw in ({"eal": eal, "consent_mgr": cm}, {"pur": pur, "consent_mgr": cm},
                {"pur": pur, "eal": eal}, {}):
@@ -46,7 +46,7 @@ def test_mandatory_components(keys):
 
 
 def test_mode_requires_cascade_breaker(keys):
-    pur, eal, cm = PUR(), EAL("n"), ConsentManager(verifier=keys.consent_verifier)
+    pur, eal, cm = PUR(), EAL("n", insecure_allow_unsigned=True), ConsentManager(verifier=keys.consent_verifier)
     with pytest.raises(ValueError):
         EVL(pur=pur, eal=eal, consent_mgr=cm, mode=EVLMode.full())
     EVL(pur=pur, eal=eal, consent_mgr=cm, mode=EVLMode.standard())
@@ -58,7 +58,7 @@ def test_mode_requires_cascade_breaker(keys):
 async def test_readme_quickstart_shape(keys):
     pur = PUR()
     pur.load_defaults()
-    eal = EAL(node_id="did:ocp:testnet:my-node")
+    eal = EAL(node_id="did:ocp:testnet:my-node", insecure_allow_unsigned=True)
     evl = EVL(pur=pur, eal=eal, consent_mgr=ConsentManager(verifier=keys.consent_verifier),
               mode=EVLMode.minimal())
     r = await evl.validate(make_message(tags=["research"]))
@@ -127,7 +127,7 @@ async def test_eal_failure_on_pass_path_rejects(keys):
     class BadEAL(EAL):
         async def log(self, *a, **k):
             raise RuntimeError("audit down")
-    evl, _ = build(keys, eal=BadEAL("n"))
+    evl, _ = build(keys, eal=BadEAL("n", insecure_allow_unsigned=True))
     r = await evl.validate(make_message(tags=["research"]))
     assert r.status == "REJECT" and r.code == EVLCode.EVL_015
 
@@ -801,5 +801,71 @@ async def test_sync_plugins_use_dedicated_bounded_executor_and_breaker():
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"), -1, "900", None, True])
 def test_approval_max_age_validated_at_construction(keys, bad):
     with pytest.raises(ValueError):
-        EVL(pur=PUR(), eal=EAL("n"), consent_mgr=ConsentManager(insecure_allow_unsigned=True),
+        EVL(pur=PUR(), eal=EAL("n", insecure_allow_unsigned=True), consent_mgr=ConsentManager(insecure_allow_unsigned=True),
             mode="minimal", approval_max_age_seconds=bad)
+
+
+# ---------------------------------------------------------- message-type gate fails closed
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mt", ["task_request", "Task_Request", "TASK_REQUEST", "task_request ", "\ttask_request\n",
+                                "command", "execute", "task-request", "unknown_type", "x"])
+async def test_physical_domain_gate_applies_to_every_actuating_or_unknown_type(keys, mt):
+    """Only known non-actuating types skip the human-approval gate; spelling variants of task_request and
+    unknown types must not bypass it (EVL-008)."""
+    evl, _ = build(keys)
+    r = await evl.validate(robotics_msg(autonomous=None, msg_type=mt))
+    assert r.status == "REJECT" and r.code == EVLCode.EVL_008, mt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mt", ["knowledge_share", "Status", "cascade", " bond_revoke ", "decommission_notice",
+                                "ethics_report", "ethics_appeal", "pur_update", "sanctions_screen", "cascade_alert"])
+async def test_known_non_actuating_types_skip_the_gate(keys, mt):
+    evl, _ = build(keys)
+    r = await evl.validate(robotics_msg(autonomous=None, msg_type=mt))
+    assert r.status == "PASS", (mt, r.reason)
+
+
+@pytest.mark.asyncio
+async def test_non_actuating_type_still_gated_by_the_autonomous_flag(keys):
+    evl, _ = build(keys)
+    r = await evl.validate(robotics_msg(autonomous=True, msg_type="knowledge_share"))
+    assert r.status == "REJECT" and r.code == EVLCode.EVL_008
+
+
+def test_is_actuating_message_type_helper():
+    from ocp.ethics.constants import is_actuating_message_type as f
+    assert f("task_request") and f("Task_Request") and f("") and f(None) and f(5) and f("anything")
+    assert not f("knowledge_share") and not f(" KNOWLEDGE_SHARE ") and not f("status")
+
+
+# ---------------------------------------------------------- cascade breaker keys on content, not message_id
+@pytest.mark.asyncio
+async def test_cascade_cannot_be_evaded_by_varying_the_message_id(keys):
+    from ocp.ethics.cascade import CascadeCircuitBreaker
+    evl, _ = build(keys, cascade_breaker=CascadeCircuitBreaker(threshold_agents=5), mode=EVLMode.full())
+    results = []
+    for i in range(8):
+        m = make_message(msg_id=f"unique-id-{i}", sender=f"did:ocp:testnet:agent-{i:02d}", payload={"content": "VIRAL"})
+        results.append((await evl.validate(m)).status)
+    assert results[:4] == ["PASS"] * 4 and "REJECT" in results[4:], results
+
+
+@pytest.mark.asyncio
+async def test_cascade_different_content_does_not_pool(keys):
+    from ocp.ethics.cascade import CascadeCircuitBreaker
+    evl, _ = build(keys, cascade_breaker=CascadeCircuitBreaker(threshold_agents=3), mode=EVLMode.full())
+    for i in range(6):
+        m = make_message(msg_id=f"id-{i}", sender=f"did:ocp:testnet:agent-{i:02d}", payload={"content": f"different {i}"})
+        assert (await evl.validate(m)).status == "PASS"
+
+
+@pytest.mark.asyncio
+async def test_cascade_breaker_without_content_hash_parameter_still_works(keys):
+    class LegacyBreaker:
+        def __init__(self): self.seen = []
+        def record_propagation(self, message_id, agent_id): self.seen.append((message_id, agent_id))
+        async def check(self, message_id): return False
+    b = LegacyBreaker()
+    evl, _ = build(keys, cascade_breaker=b, mode=EVLMode.full())
+    assert (await evl.validate(make_message())).status == "PASS" and b.seen

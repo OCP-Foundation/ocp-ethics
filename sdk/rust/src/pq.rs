@@ -106,7 +106,7 @@ pub enum Phase {
     PqOnly = 3,
 }
 
-/// What a verifier accepts.
+/// What a verifier accepts. `Default` is strict: phase 3 (`PqOnly`), legacy Ed25519-only rejected.
 #[derive(Debug, Clone, Copy)]
 pub struct HybridPolicy {
     pub phase: Phase,
@@ -120,7 +120,7 @@ pub struct HybridPolicy {
 impl Default for HybridPolicy {
     fn default() -> Self {
         HybridPolicy {
-            phase: Phase::Hybrid,
+            phase: Phase::PqOnly,
             pq_algorithm: PqAlgorithm::MlDsa65,
             accept_classical_only: false,
             accept_legacy_ed25519: None,

@@ -17,7 +17,7 @@ class OCPAgentConfig:
     domains: list = field(default_factory=list)
     capabilities: list = field(default_factory=list)
     ethics_contact: str = ""
-    evl_mode: str = "minimal"
+    evl_mode: str = "standard"  # includes the human-approval gate; "minimal" disables it
     strict_bias: bool = False
     transparency_card_url: str = ""
     eal_backend: str = "sqlite"

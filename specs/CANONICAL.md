@@ -98,7 +98,9 @@ whole signature invalid. Both signatures cover the same bytes (the signing input
 context string. A verifier distinguishes the forms by the first character: `{` means hybrid;
 a bare 128-character hex string is a legacy Ed25519 signature. Anything else is invalid.
 
-Verification follows the verifier's migration phase and MUST fail closed on any malformed input:
+Verification follows the verifier's migration phase and MUST fail closed on any malformed input. **The default phase is 3**
+(since 2026-12-24): an implementation's default verification policy MUST reject legacy Ed25519-only signatures, and accepting them
+requires an explicit, visible opt-in (a lower phase or an explicit legacy flag). Lower phases exist for migration and archives:
 
 | Phase | Hybrid signature accepted when | Legacy Ed25519 accepted |
 |-------|--------------------------------|-------------------------|

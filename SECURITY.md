@@ -37,6 +37,42 @@ What the system is designed to do:
 - Authenticate callers of the A2A gateway via a pluggable authenticator and take
   the sender identity only from the authenticated credential.
 
+Post-quantum status: "post-quantum ready", with hybrid Ed25519 + ML-DSA signatures as the
+default. The Python SDK signs EAL entries, consent tokens, PUR updates, human approvals,
+verifiable credentials and verifiable-EVL proofs hybrid, and its verifiers default to phase 3:
+legacy Ed25519-only signatures are REJECTED unless the deployer opts in
+(`accept_legacy_ed25519=True` or a lower phase, both logged as warnings). `EAL` refuses to run
+without a signer. In phases 1 and 2 a verifier still accepts legacy Ed25519-only signatures, so
+an attacker who can forge Ed25519 could present a forgery in legacy form; protection against
+"harvest now, forge later" holds only at phase 3. TypeScript (Node >= 24,
+`@ocp/ethics/post-quantum`: `createHybridEAL`, `createHybridConsentManager`), Rust (`pq`
+feature, opt-in) and Go (1.27+, `ocp/pq`, `DefaultPolicy()`) default to phase 3 when you use
+their post-quantum APIs; the plain classes in the TypeScript main package, Rust and Go core
+still accept any signer you supply, and the zero Go `Policy{}` is phase 1 for compatibility.
+The browser SDK keeps signing with classical non-extractable WebCrypto keys by design and
+offers only hybrid VERIFICATION (default phase 3), built on `@noble/post-quantum` (not
+independently audited). Only Python has a key-rotation registry. Transport security (TLS) is
+NOT post-quantum. Neither this code nor the ML-DSA implementations it relies on
+(`cryptography`, RustCrypto `ml-dsa`, Go `crypto/mldsa`, `@noble/post-quantum`) has been
+independently audited. Ed25519 public keys of small order or non-canonical encoding are refused
+by every SDK (a trivial forgery verifies under them in some libraries). Do not describe the
+system as "quantum-safe" or "fully post-quantum".
+
+Post-quantum backend choice and audit status (as of 2026-12-24):
+
+- **Python backend:** the `cryptography` package (ML-DSA, FIPS 204), floor `cryptography>=49.0`. Versions 46.x have no
+  ML-DSA, 47.0.0 has the API but no backend, and 48.x passes NIST sign/verify vectors but its `verify_mu` deviates from
+  FIPS 204 (fixed in 49.0), so the provider refuses anything below 49. It was chosen because it is mainstream, actively
+  maintained and ships prebuilt wheels. Alternatives considered: `liboqs` (a prototyping library) and `pqcrypto` (thin bindings
+  over PQClean reference code, builds C code, less review). `pqcrypto` could later serve as an optional second backend to
+  cross-check results; it is not a replacement.
+- **What was verified:** ML-DSA-44/65/87 against NIST ACVP vectors where the API allows, and interoperability with independent
+  implementations (RustCrypto `ml-dsa`, Go `crypto/mldsa`, Node/OpenSSL, `@noble/post-quantum`) through the shared vectors in
+  `sdk/test-vectors/`. Disagreement between backends would show up there.
+- **What was NOT verified:** no independent security audit of this code or of any of those ML-DSA implementations by this
+  project; constant-time behaviour of ML-DSA signing was not tested; secret keys are held in memory only (use an HSM or managed
+  key store in any real deployment). Treat an independent audit as the gate before production use with sensitive records.
+
 Assumptions (the system is NOT secure if these do not hold):
 
 - Signing keys (consent issuers, EAL node key, PUR issuer, human approvers) are

@@ -277,3 +277,18 @@ test('plugin registry basics', () => {
   reg.unregister('a');
   assert.equal(reg.pluginCount, 0);
 });
+
+test('risk classifier: a domain-wide rule applies without a listed capability, to sub-domains and in any case', () => {
+  const c = new RiskClassifier();
+  const cases: Array<[string[], string[]]> = [
+    [['healthcare.oncology'], ['cap:other:thing']], [['healthcare'], []], [['healthcare.oncology'], []],
+    [['Healthcare'], ['cap:vision:imaging']], [['healthcare'], ['CAP:Vision:Imaging']], [[' healthcare '], []],
+  ];
+  for (const [d, caps] of cases) assert.equal(c.classify(d, caps), RiskTier.HIGH, JSON.stringify([d, caps]));
+  assert.equal(c.classify([], []), RiskTier.MINIMAL);
+  assert.equal(c.classify(['research.other'], ['cap:data:clustering']), RiskTier.MINIMAL);
+  assert.equal(c.classify(['legal.compliance'], ['cap:nlp:classification']), RiskTier.LIMITED);
+  assert.equal(c.classify(['legal.compliance'], []), RiskTier.MINIMAL);
+  assert.equal(c.classify(['healthcare'], ['cap:custom:mil:lethal_force']), RiskTier.UNACCEPTABLE);
+  assert.equal(new RiskClassifier({ 'Robotics|*': RiskTier.HIGH }).classify(['robotics.arm'], []), RiskTier.HIGH);
+});

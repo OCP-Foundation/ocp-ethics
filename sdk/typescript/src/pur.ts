@@ -12,7 +12,7 @@
  * must increase strictly (downgrade/replay protection).
  */
 import {
-  EVLCode, domainsMatching, extractCapabilities, extractDomains, normalizeTag, normalizeTags,
+  EVLCode, domainsMatching, extractCapabilities, extractDomains, isActuatingMessageType, normalizeTag, normalizeTags,
 } from './constants';
 import { canonicalJson } from './eal';
 import { Obj, deepCopy, fnmatchcase, isObj, nowSeconds, sha3_256Hex, utf8 } from './util';
@@ -335,7 +335,7 @@ export class PUR {
   }
 
   private checkParallelAlignedTasks(p: Obj, ctx: ScanCtx): boolean {
-    if (ctx.message.message_type !== 'task_request') return false;
+    if (!isActuatingMessageType(ctx.message.message_type)) return false;
     if (!domainsMatching(ctx.domains, COMPETITION_DOMAINS).size) return false;
     let fp: string;
     try {

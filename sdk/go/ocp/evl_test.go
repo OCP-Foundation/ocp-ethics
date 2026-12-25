@@ -1281,3 +1281,22 @@ func TestEVLResultTimestampIsCanonical(t *testing.T) {
 		t.Fatalf("timestamp %q", res.Timestamp)
 	}
 }
+
+func TestEVLAutonomyGateFailsClosedOnMessageType(t *testing.T) {
+	for _, mt := range []string{"Task_Request", "TASK_REQUEST", "task_request ", "command", "execute", "x"} {
+		m := physicalTask("mt")
+		m["message_type"] = mt
+		env := newTestEnvWith(t, true)
+		if res := env.evl.Validate(m); res.Code != EVL008 {
+			t.Errorf("message_type %q: got %+v, want EVL-008", mt, res)
+		}
+	}
+	for _, mt := range []string{"knowledge_share", "Status", "cascade", " bond_revoke ", "decommission_notice", "ethics_report", "pur_update", "cascade_alert"} {
+		m := physicalTask("ok")
+		m["message_type"] = mt
+		env := newTestEnvWith(t, true)
+		if res := env.evl.Validate(m); res.Status != "PASS" {
+			t.Errorf("message_type %q: got %+v, want PASS", mt, res)
+		}
+	}
+}

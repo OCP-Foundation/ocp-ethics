@@ -1,6 +1,6 @@
 # OCP Ethics Module v2.1.0
 
-[![Tests](https://img.shields.io/badge/python%20tests-1036%20passing-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/python%20tests-1597%20passing-brightgreen)](#testing)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](sdk/python/setup.py)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Version](https://img.shields.io/badge/version-2.1.0-purple)
@@ -105,11 +105,11 @@ or reject, is appended to the EAL.
 
 ## Multi-Language SDKs
 
-- **Python**: reference implementation, 1036 tests
-- **TypeScript**: 22 source files, 115 tests, interoperates with Python via shared vectors
-- **Browser**: identity and EVL subset for in-browser agents, 16 tests
-- **Go**: core EVL/EAL/PUR, 89 tests, race-detector clean
-- **Rust**: core EVL/EAL/PUR, 104 tests
+- **Python**: reference implementation, 1597 tests
+- **TypeScript**: 23 source files, 173 tests, interoperates with Python via shared vectors
+- **Browser**: identity and EVL subset for in-browser agents, 40 tests; optional verify-only hybrid signature verification at `@ocp/browser/post-quantum`
+- **Go**: core EVL/EAL/PUR, 89 tests, race-detector clean; plus 36 tests for `ocp/pq` (hybrid Ed25519 + ML-DSA, standard library only, needs Go 1.27+; older toolchains skip it)
+- **Rust**: core EVL/EAL/PUR, 106 tests (140 with the optional `pq` feature: hybrid Ed25519 + ML-DSA signing and verification)
 
 ## Protocol Bridges
 
@@ -135,7 +135,7 @@ The design maps to EU AI Act, OECD AI Principles, UNESCO Recommendation on AI Et
 | TypeScript | `cd sdk/typescript && npm test` |
 | Browser | `cd sdk/browser && npm test` |
 | Go | `cd sdk/go && go test ./...` |
-| Rust | `cd sdk/rust && cargo test` |
+| Rust | `cd sdk/rust && cargo test` (add `--features pq` for the post-quantum tests) |
 
 Python test dependencies: `pytest`, `pytest-asyncio`, `cryptography`, and for schema
 tests `jsonschema`, `rfc3339-validator`, `rfc3987`.
@@ -154,6 +154,66 @@ specs/             CANONICAL.md, IETF drafts, PDFs
 tests/             Python tests (unit, schema, integration)
 tools/create-ocp-agent/  project scaffolder
 ```
+
+## Post-Quantum Signing (default)
+
+**Status: post-quantum ready, with post-quantum (hybrid Ed25519 + ML-DSA, FIPS 204) signatures as the default in the Python SDK and in
+the post-quantum entry points of the other SDKs.** New records are signed hybrid, and verifiers reject old-style Ed25519-only signatures
+unless you opt in. In Python the backend is the `cryptography` package (`pip install -e "sdk/python[pq]"`, needs `cryptography>=49.0`).
+This is **not** a claim that the system is quantum-safe: see the limits below.
+
+What "default" means, per SDK:
+
+| SDK | Signing | Verification default |
+|-----|---------|----------------------|
+| Python | `EAL(...)` requires a signer and refuses to start without one (`insecure_allow_unsigned=True` is a test-only opt-out); `PostQuantumSuite` signs hybrid | phase 3 (legacy Ed25519-only rejected) |
+| TypeScript | `createHybridEAL` / `createHybridConsentManager` in `@ocp/ethics/post-quantum` (Node >= 24) require a hybrid key and sign hybrid; the main package's plain `EAL` still takes whatever signer you give it | phase 3 |
+| Rust | `pq` feature (opt-in) | `HybridPolicy::default()` is phase 3 |
+| Go | `ocp/pq` (Go 1.27+) | `pq.DefaultPolicy()` is phase 3; the zero `Policy{}` is still phase 1 for compatibility, so use `DefaultPolicy()` |
+| Browser | identity signing stays classical (non-extractable WebCrypto keys) | `@ocp/browser/post-quantum` verifies at phase 3 |
+
+The quick start above signs with plain Ed25519 for brevity; a verifier at the default policy would reject those signatures.
+Use the suite below (or pass `accept_legacy_ed25519=True` / a lower phase explicitly, which logs a warning).
+
+```python
+from ocp.ethics import PostQuantumSuite
+
+suite = PostQuantumSuite.create()                         # phase 3 (strict), Ed25519 + ML-DSA-65
+eal = suite.eal(node_id="did:ocp:testnet:my-node")        # signs and verifies every entry hybrid
+consent_mgr = suite.consent_manager()                     # issue(..., signer=suite.sign)
+print(suite.describe())                                   # scheme, phase, sizes, whether legacy is still accepted
+print(*suite.warnings(), sep="\n")                        # what is NOT yet protected
+```
+
+The suite also wires `suite.pur(issuer)`, `suite.approval_verifier({...})` and `suite.verifiable_evl()`. For finer control use
+`HybridSigner`, `hybrid_signer` / `hybrid_verifier` and `CryptographyPQProvider` directly.
+
+The hybrid signature string is compact JSON with strict unpadded base64url fields (about 4.7 KB for ML-DSA-65, versus 128 hex characters for
+legacy Ed25519). A signed EAL entry grows from about 0.6 KB to about 5 KB.
+
+**Migration phases** (a *verifier* policy; signers always sign both halves):
+
+| Phase | Accepts | Legacy Ed25519-only signatures |
+|-------|---------|--------------------------------|
+| 1 | hybrid with both halves valid | accepted (explicit opt-in) |
+| 2 | hybrid with a valid ML-DSA half | accepted (explicit opt-in) |
+| 3 (default) | hybrid with a valid ML-DSA half | **rejected** |
+
+Below phase 3 an attacker who can forge Ed25519 can still present a legacy-form signature, so protection against forged classical signatures exists only at phase 3, the default. Lowering the phase is a visible downgrade and logs a warning.
+Step-by-step guidance, readiness criteria and rollback: [specs/PQ-MIGRATION.md](specs/PQ-MIGRATION.md).
+Key rotation and revocation use `HybridKeyRegistry`, which picks the key using a timestamp from the signed bytes, never the unsigned
+`signedAt`: [specs/PQ-KEY-MANAGEMENT.md](specs/PQ-KEY-MANAGEMENT.md).
+
+| Covered | Not covered |
+|---------|-------------|
+| EAL entries, consent tokens, PUR updates, human approvals, verifiable credentials (embedded proofs and JWT), verifiable-EVL execution proofs | Browser SDK: identity signing stays classical on purpose (non-extractable WebCrypto keys); it can only VERIFY hybrid signatures, through an optional entry point built on `@noble/post-quantum`, which is not independently audited. Python, TypeScript (Node >= 24), Rust (`pq` feature) and Go (1.27+, `ocp/pq`) sign and verify hybrid signatures; TypeScript's main-package EAL/consent classes use hybrid signing only through the post-quantum entry point, and only Python has a key-rotation registry |
+| ML-DSA-44/65/87 and ML-KEM-768/1024, checked against NIST ACVP vectors where the API allows (see `tests/test_pq_nist_kat.py`) | ML-KEM-512, SLH-DSA, FN-DSA (not supported by the backend) |
+| Python, TypeScript, Rust and Go interoperability, via shared vectors in `sdk/test-vectors/` (each SDK verifies the others' signatures; the browser verifies all of them) | Transport security (TLS), which the deployment provides |
+| | Independent security audit (none yet; this includes the `cryptography` ML-DSA backend) |
+
+Describe the project as "post-quantum ready (hybrid signatures by default)", not "quantum-safe" or "fully post-quantum", until the other SDKs
+enforce it everywhere, key rotation exists beyond Python, and an independent review is done. "Post-quantum signatures by default" is accurate for the SDK entry points in the table above.
+`InsecureSimulatedPQProvider` is a test stub and must never be used outside tests.
 
 ## Security
 

@@ -545,3 +545,13 @@ func TestDeepCopyValueCopiesStringMaps(t *testing.T) {
 		t.Fatal("map[string]string must be deep copied")
 	}
 }
+
+func TestEALRefusesASignerThatReturnsNothing(t *testing.T) {
+	empty := NewEAL("n", EALSignerFunc(func([]byte) (string, error) { return "", nil }), nil)
+	if _, err := empty.Log(EALRecord{Result: "PASS"}); err == nil {
+		t.Fatal("an empty signature must fail the append instead of writing an unsigned entry")
+	}
+	if empty.Length() != 0 {
+		t.Fatal("nothing may be appended when the signer returns an empty signature")
+	}
+}

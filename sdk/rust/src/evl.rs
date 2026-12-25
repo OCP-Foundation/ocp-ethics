@@ -25,7 +25,7 @@
 //! * Plugins, bias validators and synthetic labelers of the Python SDK are not ported.
 use crate::consent::{ConsentManager, ConsentValidator};
 use crate::constants::{
-    extract_capabilities, extract_domains, normalize_tag, parse_timestamp, physical_domains_in, py_str_list, raw,
+    extract_capabilities, extract_domains, is_actuating_message_type, normalize_tag, parse_timestamp, physical_domains_in, py_str_list, raw,
     regulated_domains_in, str_of, strip_tag_ws, sub, truthy, utc_now_timestamp, EVLCode, RiskTier,
 };
 use crate::eal::{canonical_hash, canonical_json, CanonicalError, EalError, EalExtra, EAL};
@@ -854,7 +854,7 @@ impl EVL {
         let constraints = sub(ctx.payload, "constraints");
         let task_ethics = sub(constraints, "ethics");
         let autonomous_flag = truthy(raw(task_ethics, "autonomous_execution"));
-        if ctx.msg_type != "task_request" && !autonomous_flag {
+        if !is_actuating_message_type(&ctx.msg_type) && !autonomous_flag {
             return Check::ok();
         }
         let needs_hitl = physical_domains_in(&ctx.domains);

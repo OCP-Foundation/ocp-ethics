@@ -787,7 +787,7 @@ func (e *EVL) stepAutonomy(ctx *evlCtx) evlCheck {
 	constraints := asMap(ctx.payload["constraints"])
 	taskEthics := asMap(constraints["ethics"])
 	autonomousFlag := truthy(taskEthics["autonomous_execution"])
-	if ctx.msgType != "task_request" && !autonomousFlag {
+	if !IsActuatingMessageType(ctx.msgType) && !autonomousFlag {
 		return evlCheck{passed: true}
 	}
 	needsHITL := PhysicalDomainsIn(ctx.domains)

@@ -513,3 +513,41 @@ test('plugins: explicit rejection with a valid code, invalid code -> EVL-015, un
   p3.register({ name: 'junk', handler: (() => 'not a result') as any });
   assert.equal((await r3.evl.validate(message())).status, 'PASS', 'non-required malformed plugin is only a warning');
 });
+
+test('autonomy gate fails closed on the message type (test plan: no spelling or unknown-type bypass)', async () => {
+  const r = rig();
+  for (const mt of ['task_request', 'Task_Request', 'TASK_REQUEST', 'task_request ', 'command', 'execute', 'x']) {
+    const res = await r.evl.validate(taskMsg(r, null, { message_type: mt }));
+    assert.equal(res.code, EVLCode.EVL_008, JSON.stringify(mt));
+  }
+  for (const mt of ['knowledge_share', 'Status', 'cascade', ' bond_revoke ', 'decommission_notice', 'ethics_report', 'pur_update', 'cascade_alert']) {
+    const res = await r.evl.validate(taskMsg(r, null, { message_type: mt, message_id: `msg-${mt.trim()}` }));
+    assert.equal(res.status, 'PASS', JSON.stringify(mt));
+  }
+});
+
+test('cascade breaker keys on content, so varying the message id does not evade it', async () => {
+  const r = rig({ cascadeBreaker: new CascadeCircuitBreaker({ thresholdAgents: 5 }) });
+  const results: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    results.push((await r.evl.validate(message({
+      message_id: `unique-${i}`, sender: { agent_id: `agent-${i}` }, payload: { content: 'VIRAL' },
+    }))).status);
+  }
+  assert.deepEqual(results.slice(0, 4), ['PASS', 'PASS', 'PASS', 'PASS']);
+  assert.ok(results.slice(4).includes('REJECT'), JSON.stringify(results));
+  const r2 = rig({ cascadeBreaker: new CascadeCircuitBreaker({ thresholdAgents: 3 }) });
+  for (let i = 0; i < 6; i++) {
+    assert.equal((await r2.evl.validate(message({
+      message_id: `u${i}`, sender: { agent_id: `agent-${i}` }, payload: { content: `different ${i}` },
+    }))).status, 'PASS');
+  }
+});
+
+test('EAL refuses a signer that returns nothing instead of writing an unsigned entry', async () => {
+  for (const bad of ['', undefined, null, 5]) {
+    const eal = new EAL('n', { signer: (() => bad) as never });
+    await assert.rejects(() => eal.log('m', 'knowledge_share', 'a', 'b', 'PASS'), /empty or non-string signature/);
+    assert.equal(eal.length, 0);
+  }
+});

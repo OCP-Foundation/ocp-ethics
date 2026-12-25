@@ -30,6 +30,9 @@ export type PQAlgorithm = 'ML-DSA-44' | 'ML-DSA-65' | 'ML-DSA-87';
 /** 0 classical only, 1 both halves, 2 PQ half required, 3 PQ only (legacy Ed25519 rejected). */
 export type MigrationPhase = 0 | 1 | 2 | 3;
 
+/** Strict default for verification. Browser identity SIGNING is unchanged (classical, non-extractable keys). */
+export const DEFAULT_PHASE: MigrationPhase = 3;
+
 const ML_DSA = { 'ML-DSA-44': ml_dsa44, 'ML-DSA-65': ml_dsa65, 'ML-DSA-87': ml_dsa87 } as const;
 const ED25519_SIG_BYTES = 64;
 
@@ -41,13 +44,13 @@ export interface HybridPublicKey {
 }
 
 export interface HybridPolicy {
-  /** Default 1. */
+  /** Default 3 (strict: PQ half required, legacy Ed25519-only rejected). Lowering it is an explicit downgrade. */
   phase?: MigrationPhase;
   /** ML-DSA parameter set the verifier expects. Default ML-DSA-65. */
   pqAlgorithm?: PQAlgorithm;
   /** Phase 2 only: accept a classical-only signature that has NO PQ signature. Default false. */
   acceptClassicalOnly?: boolean;
-  /** Accept legacy bare-hex Ed25519 signatures. Default: only while phase < 3. */
+  /** Accept legacy bare-hex Ed25519 signatures. Default: only while phase < 3, so never by default. */
   acceptLegacyEd25519?: boolean | null;
 }
 
@@ -136,7 +139,7 @@ export function verifyHybrid(
   message: Uint8Array, signature: string, key: HybridPublicKey, policy: HybridPolicy = {},
 ): boolean {
   try {
-    const phase: MigrationPhase = policy.phase ?? 1;
+    const phase: MigrationPhase = policy.phase ?? DEFAULT_PHASE;
     const alg: PQAlgorithm = policy.pqAlgorithm ?? 'ML-DSA-65';
     const hybrid = decodeHybridSignature(signature);
 

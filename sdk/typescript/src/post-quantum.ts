@@ -13,12 +13,19 @@
  * fields strict unpadded base64url) or a legacy bare-hex Ed25519 signature. Fails closed: malformed input returns false and never throws.
  */
 import * as nodeCrypto from 'node:crypto';
+import { EAL } from './eal';
+import type { EALOptions } from './eal';
+import { ConsentManager, consentSigningBytes } from './consent';
+import type { ConsentManagerOptions, ConsentVerifier } from './consent';
 
 export const HYBRID_TYPE = 'OcpHybridSignature2026';
 export const MAX_SIGNATURE_CHARS = 64 * 1024;
 
 export type PQAlgorithm = 'ML-DSA-44' | 'ML-DSA-65' | 'ML-DSA-87';
 export type MigrationPhase = 0 | 1 | 2 | 3;
+
+/** Strict default: a valid ML-DSA signature is required and legacy Ed25519-only is rejected. */
+export const DEFAULT_PHASE: MigrationPhase = 3;
 
 const ML_DSA_KEY_TYPE: Record<PQAlgorithm, string> = {
   'ML-DSA-44': 'ml-dsa-44',
@@ -35,13 +42,13 @@ export interface HybridPublicKey {
 }
 
 export interface HybridPolicy {
-  /** Migration phase: 0 classical, 1 both required, 2 PQ required, 3 PQ only. Default 1. */
+  /** Migration phase: 0 classical, 1 both required, 2 PQ required, 3 PQ only. Default 3 (strict). */
   phase?: MigrationPhase;
   /** ML-DSA parameter set the verifier expects. Default ML-DSA-65. */
   pqAlgorithm?: PQAlgorithm;
   /** Phase 2 only: accept a classical-only signature that has NO PQ signature. Default false. */
   acceptClassicalOnly?: boolean;
-  /** Accept legacy bare-hex Ed25519 signatures. Default: only while phase < 3. */
+  /** Accept legacy bare-hex Ed25519 signatures. Default: only while phase < 3, so never by default. */
   acceptLegacyEd25519?: boolean | null;
 }
 
@@ -132,7 +139,7 @@ export function verifyHybrid(
   message: Uint8Array, signature: string, key: HybridPublicKey, policy: HybridPolicy = {},
 ): boolean {
   try {
-    const phase: MigrationPhase = policy.phase ?? 1;
+    const phase: MigrationPhase = policy.phase ?? DEFAULT_PHASE;
     const alg: PQAlgorithm = policy.pqAlgorithm ?? 'ML-DSA-65';
     const hybrid = decodeHybridSignature(signature);
 
@@ -219,7 +226,7 @@ export function generateHybridKeyPair(pqAlgorithm: PQAlgorithm = 'ML-DSA-65'): H
 }
 
 export interface SignOptions {
-  /** Migration phase recorded in `transitionMode` ("pq_only" for phase >= 3). Default 1. */
+  /** Migration phase recorded in `transitionMode` ("pq_only" for phase >= 3). Default 3. */
   phase?: MigrationPhase;
   /** Override the signing timestamp (ISO-8601); default now. */
   signedAt?: string;
@@ -239,7 +246,73 @@ export function signHybrid(message: Uint8Array, key: HybridKeyPair, opts: SignOp
     postQuantumAlgorithm: key.pqAlgorithm,
     postQuantumSignature: postQuantum.toString('base64url'),
     signedAt: opts.signedAt ?? new Date().toISOString(),
-    transitionMode: (opts.phase ?? 1) >= 3 ? 'pq_only' : 'hybrid',
+    transitionMode: (opts.phase ?? DEFAULT_PHASE) >= 3 ? 'pq_only' : 'hybrid',
     type: HYBRID_TYPE,
   });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Wiring for EAL and ConsentManager (hybrid by default, key required, strict verification).
+// ---------------------------------------------------------------------------------------------
+
+function requireKey(what: string, key: unknown): void {
+  if (!key || typeof key !== 'object') {
+    throw new Error(`${what} requires a hybrid key: records are never written unsigned or classically signed. `
+      + 'Supply one (generateHybridKeyPair / hybridKeyPairFromSeeds); the deployer owns key storage.');
+  }
+}
+
+function warnIfLowered(what: string, policy: HybridPolicy): void {
+  if ((policy.phase ?? DEFAULT_PHASE) < 3) {
+    console.warn(`${what}: migration phase ${policy.phase} selected explicitly; legacy or forged classical signatures are not fully rejected (strict default is phase 3)`);
+  }
+  if (policy.acceptLegacyEd25519) {
+    console.warn(`${what}: accepting legacy Ed25519-only signatures (acceptLegacyEd25519=true)`);
+  }
+}
+
+/** `signer(bytes) -> string` producing hybrid signatures; usable for EAL and consent tokens. */
+export function hybridSigner(key: HybridKeyPair, opts: SignOptions = {}): (bytes: Uint8Array) => string {
+  requireKey('hybridSigner', key);
+  return (bytes) => signHybrid(bytes, key, opts);
+}
+
+/** `verifier(bytes, signature) -> boolean` using public key material only. Strict (phase 3) by default. */
+export function hybridVerifier(key: HybridPublicKey, policy: HybridPolicy = {}): (bytes: Uint8Array, signature: string) => boolean {
+  requireKey('hybridVerifier', key);
+  warnIfLowered('hybridVerifier', policy);
+  const pub = publicKeyOf(key);
+  return (bytes, signature) => verifyHybrid(bytes, signature, pub, policy);
+}
+
+export interface HybridWiringOptions {
+  /** Verification policy; default is strict phase 3. */
+  policy?: HybridPolicy;
+}
+
+/**
+ * An EAL that signs every entry with the hybrid key and verifies with the same key's public half.
+ * Throws if no key is given. Import from `@ocp/ethics/post-quantum`; the main package stays dependency-free.
+ */
+export function createHybridEAL(
+  nodeId: string, key: HybridKeyPair, options: Omit<EALOptions, 'signer' | 'verifier'> & HybridWiringOptions = {},
+): EAL {
+  requireKey('createHybridEAL', key);
+  const { policy, ...rest } = options;
+  return new EAL(nodeId, { ...rest, signer: hybridSigner(key), verifier: hybridVerifier(key, policy) });
+}
+
+/** Verifier for `ConsentManager` trusting a single issuer key. Strict by default. */
+export function hybridConsentVerifier(key: HybridPublicKey, policy: HybridPolicy = {}): ConsentVerifier {
+  const inner = hybridVerifier(key, policy);
+  return (token) => inner(consentSigningBytes(token), token.signature);
+}
+
+/** A ConsentManager that verifies hybrid-signed tokens. Throws if no key is given. */
+export function createHybridConsentManager(
+  key: HybridPublicKey, options: Omit<ConsentManagerOptions, 'verifier'> & HybridWiringOptions = {},
+): ConsentManager {
+  requireKey('createHybridConsentManager', key);
+  const { policy, ...rest } = options;
+  return new ConsentManager({ ...rest, verifier: hybridConsentVerifier(key, policy) });
 }

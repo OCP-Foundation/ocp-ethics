@@ -31,7 +31,12 @@ export class RiskClassifier {
 
   /** `customMatrix` keys are `"<domain>|<capability>"`. */
   constructor(customMatrix: Record<string, RiskTier> = {}) {
-    for (const [k, v] of Object.entries({ ...RISK_MATRIX, ...customMatrix })) this.matrix.set(k, v);
+    // Normalise keys (ASCII-strip + lowercase, as for tags) so lookups are case/space-insensitive.
+    for (const [k, v] of Object.entries({ ...RISK_MATRIX, ...customMatrix })) {
+      const i = k.indexOf('|');
+      const key = i < 0 ? normalizeTag(k) : `${normalizeTag(k.slice(0, i))}|${normalizeTag(k.slice(i + 1))}`;
+      this.matrix.set(key, v);
+    }
   }
 
   /** Highest applicable tier for the given domains and capabilities. */
@@ -50,16 +55,17 @@ export class RiskClassifier {
       const eff: RiskTier = TIER_RANK.has(t) ? t : RiskTier.HIGH;
       if (TIER_RANK.get(eff)! > TIER_RANK.get(highest)!) highest = eff;
     };
-    for (const domain of domains) {
-      for (const cap of capabilities) {
-        const exact = this.matrix.get(`${domain}|${cap}`);
-        if (exact !== undefined) { bump(exact); continue; }
-        const wild = this.matrix.get(`${domain}|*`);
-        if (wild !== undefined) { bump(wild); continue; }
-        const parts = domain.split('.');
-        for (let i = 0; i < parts.length; i++) {
-          bump(this.matrix.get(`${parts.slice(0, i + 1).join('.')}|${cap}`));
-        }
+    const caps = capabilities.map((c) => normalizeTag(c)).filter((c) => c !== '');
+    // Every domain and every parent of it (healthcare.oncology -> healthcare) is looked up with each capability
+    // AND with the "*" wildcard, so a domain-wide rule applies even when the message names no capability, a
+    // capability the matrix does not list, or a differently cased domain/capability.
+    for (const raw of domains) {
+      const domain = normalizeTag(raw);
+      if (!domain) continue;
+      const parts = domain.split('.');
+      for (let i = 0; i < parts.length; i++) {
+        const parent = parts.slice(0, i + 1).join('.');
+        for (const cap of [...caps, '*']) bump(this.matrix.get(`${parent}|${cap}`));
       }
     }
     return highest;

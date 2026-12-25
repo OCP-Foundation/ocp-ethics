@@ -654,7 +654,7 @@ func floatless(v interface{}) interface{} {
 }
 
 func (p *PUR) checkParallelAlignedTasks(pat map[string]interface{}, ctx *scanContext) bool {
-	if mt, _ := ctx.message["message_type"].(string); mt != "task_request" {
+	if mt, _ := ctx.message["message_type"].(string); !IsActuatingMessageType(mt) {
 		return false
 	}
 	if len(DomainsMatching(ctx.domains, competitionDomains)) == 0 {

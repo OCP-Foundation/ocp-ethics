@@ -30,7 +30,8 @@ type Verifier struct {
 	policy Policy
 }
 
-// NewVerifier returns a Verifier. The zero Policy is hybrid (phase 1), ML-DSA-65.
+// NewVerifier returns a Verifier. Pass DefaultPolicy() (strict, phase 3) unless you deliberately choose otherwise:
+// the zero Policy is hybrid (phase 1, legacy Ed25519-only accepted), ML-DSA-65.
 func NewVerifier(key PublicKey, policy Policy) *Verifier { return &Verifier{key: key, policy: policy} }
 
 // Verify implements ocp.EALVerifier.

@@ -629,6 +629,10 @@ func (l *EAL) Log(rec EALRecord) (*EALEntry, error) {
 		if serr != nil {
 			return nil, serr
 		}
+		if sig == "" {
+			// A signer that "succeeds" with nothing must not silently produce an unsigned entry.
+			return nil, errors.New("EAL signer returned an empty signature; entry not written")
+		}
 		entry.Signature = sig
 	}
 	newHash, herr := entry.ComputeHash()

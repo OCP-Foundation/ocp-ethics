@@ -9,7 +9,7 @@
 //! Updates are fail-closed: they need a [`PurVerifier`] and a valid signature.
 use crate::consent::ConsentValidator;
 use crate::constants::{
-    domains_matching, extract_capabilities, extract_domains, normalize_tag, normalize_tag_value, normalize_tags, raw,
+    domains_matching, extract_capabilities, extract_domains, is_actuating_message_type, normalize_tag, normalize_tag_value, normalize_tags, raw,
     str_of, sub, truthy, EVLCode, NULL,
 };
 use crate::eal::{canonical_json, sha3_256_hex, CanonicalError};
@@ -671,7 +671,7 @@ impl PUR {
     }
 
     fn check_parallel_aligned_tasks(&self, p: &Value, ctx: &ScanContext) -> bool {
-        if ctx.message.get("message_type").and_then(|v| v.as_str()) != Some("task_request") {
+        if !ctx.message.get("message_type").and_then(|v| v.as_str()).map_or(true, is_actuating_message_type) {
             return false;
         }
         if domains_matching(&ctx.domains, COMPETITION_DOMAINS).is_empty() {

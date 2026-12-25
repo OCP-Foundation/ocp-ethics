@@ -545,3 +545,43 @@ func TestGoSignedVectorsWhenPresent(t *testing.T) {
 		t.Error("committed Go vector key does not match its seeds")
 	}
 }
+
+// Test plan A9/A10/B1: DefaultPolicy is strict; the zero Policy keeps its historical value.
+func TestDefaultPolicyIsStrictAndZeroValueUnchanged(t *testing.T) {
+	if DefaultPolicy().Phase != PhasePQOnly || DefaultPolicy().Phase.SpecPhase() != 3 {
+		t.Fatalf("DefaultPolicy = %+v, want PQ-only", DefaultPolicy())
+	}
+	if (Policy{}).Phase != PhaseHybrid || PhaseHybrid.SpecPhase() != 1 {
+		t.Fatal("zero Policy must stay PhaseHybrid so enum values never shift")
+	}
+	k := mustKey(t, 10, 20, MLDSA65)
+	legacy := hex.EncodeToString(ed25519.Sign(ed25519.NewKeyFromSeed(seedFrom(10)), []byte("data")))
+	if Verify([]byte("data"), legacy, k.Public(), DefaultPolicy()) {
+		t.Error("legacy Ed25519-only accepted by DefaultPolicy")
+	}
+	good, err := Sign([]byte("data"), k, PhasePQOnly)
+	if err != nil || !Verify([]byte("data"), good, k.Public(), DefaultPolicy()) {
+		t.Errorf("hybrid signature rejected by DefaultPolicy: %v", err)
+	}
+}
+
+// Test plan B9/D1: DefaultPolicy gives the phase-3 verdict on every phase-3 vector.
+func TestDefaultPolicyMatchesPhase3Vectors(t *testing.T) {
+	n := 0
+	for _, name := range []string{"hybrid_signature_vectors.json", "hybrid_signature_vectors_typescript.json"} {
+		v := loadVectors(t, name)
+		key := PublicKey{Classical: unhex(t, v.Key.Classical), PostQuantum: unhex(t, v.Key.PQ)}
+		for _, c := range v.Cases {
+			if c.Phase != 3 || c.Legacy != nil {
+				continue
+			}
+			if got := Verify(unhex(t, c.MessageHex), c.Signature, key, DefaultPolicy()); got != c.Expected {
+				t.Errorf("%s: %s: got %v, want %v", name, c.ID, got, c.Expected)
+			}
+			n++
+		}
+	}
+	if n < 8 {
+		t.Fatalf("only %d phase-3 cases", n)
+	}
+}

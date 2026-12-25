@@ -957,3 +957,43 @@ fn risk_tier_escalates_mode_and_unknown_tier_is_strict() {
     let r2 = evl.validate(&m2);
     assert_eq!(r2.checks_performed.len(), 5);
 }
+
+#[test]
+fn physical_gate_fails_closed_on_the_message_type() {
+    let h = harness();
+    for (i, mt) in ["Task_Request", "TASK_REQUEST", "task_request ", "command", "execute", "x"].iter().enumerate() {
+        let mut m = robotics_task(&format!("mt{i}"));
+        m["message_type"] = json!(mt);
+        let r = h.evl.validate(&m);
+        assert_eq!(r.code, Some(EVLCode::EVL008), "{mt:?}");
+    }
+    for (i, mt) in ["knowledge_share", "Status", "cascade", " bond_revoke ", "decommission_notice", "ethics_report", "pur_update", "cascade_alert"].iter().enumerate() {
+        let mut m = robotics_task(&format!("ok{i}"));
+        m["message_type"] = json!(mt);
+        let r = h.evl.validate(&m);
+        assert!(r.is_pass(), "{mt:?}: {:?}", r);
+    }
+}
+
+struct EmptySigner;
+impl Signer for EmptySigner {
+    fn sign(&self, _message: &[u8]) -> Result<String, String> {
+        Ok(String::new())
+    }
+}
+
+#[test]
+fn a_signer_that_returns_nothing_never_writes_an_unsigned_entry() {
+    let pv: Arc<dyn PurVerifier> = key();
+    let pur = Arc::new(PUR::new().with_verifier(pv));
+    pur.load_defaults();
+    let cv: Arc<dyn ConsentVerifier> = key();
+    let consent = Arc::new(ConsentManager::new(Some(cv)));
+    let signer: Arc<dyn Signer> = Arc::new(EmptySigner);
+    let eal = Arc::new(EAL::new("n").with_signer(signer));
+    let evl = EVL::new(Some(pur), Some(consent), Some(eal.clone())).expect("evl");
+    let r = evl.validate(&base_message("e1"));
+    assert!(!r.is_pass());
+    assert_eq!(r.code, Some(EVLCode::EVL015));
+    assert_eq!(eal.len(), 0);
+}

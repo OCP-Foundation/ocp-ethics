@@ -16,7 +16,7 @@
  *   - Every outcome (PASS and REJECT) is written to the EAL.
  */
 import {
-  EVLCode, RiskTier, asciiStrip, extractCapabilities, extractDomains, normalizeTag,
+  EVLCode, RiskTier, asciiStrip, extractCapabilities, extractDomains, isActuatingMessageType, normalizeTag,
   parseTimestamp, physicalDomainsIn, regulatedDomainsIn, utcNowTimestamp,
 } from './constants';
 import type { ConsentManager } from './consent';
@@ -496,7 +496,7 @@ export class EVL {
     const constraints = ctx.payload.constraints ?? {};
     const taskEthics = constraints.ethics ?? {};
     const autonomousFlag = pyTruthy(taskEthics.autonomous_execution);
-    if (ctx.msgType !== 'task_request' && !autonomousFlag) return { name: 'autonomy_gate', passed: true };
+    if (!isActuatingMessageType(ctx.msgType) && !autonomousFlag) return { name: 'autonomy_gate', passed: true };
 
     const needsHitl = [...physicalDomainsIn(ctx.domains)].sort();
     if (!needsHitl.length) return { name: 'autonomy_gate', passed: true };
@@ -639,8 +639,16 @@ export class EVL {
   /** Step 6: record this propagation, then check the cascade circuit breaker. */
   private async step6Cascade(ctx: Ctx): Promise<EVLCheck> {
     const breaker = this.cascadeBreaker!;
-    if (ctx.msgId && ctx.sender) breaker.recordPropagation(ctx.msgId, ctx.sender);
-    if (await breaker.check(ctx.msgId)) {
+    // Key on a hash of the message CONTENT (type + payload), not on the sender-chosen message id, which is
+    // trivially varied to evade the breaker.
+    let contentHash: string;
+    try {
+      contentHash = `task:${EVL.taskHash(ctx.message)}`;
+    } catch {
+      contentHash = `task:${sha3_256Hex(utf8(JSON.stringify([ctx.message.message_type ?? null, ctx.message.payload ?? {}])))}`;
+    }
+    if (ctx.msgId && ctx.sender) breaker.recordPropagation(ctx.msgId, ctx.sender, contentHash);
+    if (await breaker.check(ctx.msgId, contentHash)) {
       return {
         name: 'cascade_check', passed: false, code: EVLCode.EVL_012,
         reason: `Cascade circuit breaker triggered for ${ctx.msgId}`,

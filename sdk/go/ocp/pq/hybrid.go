@@ -125,7 +125,7 @@ func FromSpecPhase(n int) (Phase, bool) {
 	return 0, false
 }
 
-// Policy is what a verifier accepts. The zero value is hybrid (phase 1), ML-DSA-65.
+// Policy is what a verifier accepts. The zero value is hybrid (phase 1), ML-DSA-65; prefer DefaultPolicy().
 type Policy struct {
 	Phase Phase
 	// Algorithm is the ML-DSA parameter set expected; empty means ML-DSA-65.
@@ -136,6 +136,12 @@ type Policy struct {
 	// phase is below PQ-only".
 	AcceptLegacyEd25519 *bool
 }
+
+// DefaultPolicy is the strict policy to use unless you have a reason not to: phase 3 (PhasePQOnly),
+// ML-DSA-65, legacy Ed25519-only signatures rejected. The zero Policy{} is still PhaseHybrid so the
+// numeric values of the Phase constants never shift; call DefaultPolicy() explicitly instead of
+// relying on the zero value. Choosing a lower phase is an explicit downgrade.
+func DefaultPolicy() Policy { return Policy{Phase: PhasePQOnly} }
 
 func (p Policy) algorithm() Algorithm {
 	if p.Algorithm == "" {

@@ -722,8 +722,24 @@ class TestBondEthics:
             assert not ok and issues
 
     def test_lockin_and_penalty(self):
-        ok, issues = self.e.validate({"lock_in_period": 90, "dissolution_penalty": "5"})
+        bond = self.e.extend({"lock_in_period": 90, "dissolution_penalty": "5"})   # ethics block present and valid
+        ok, issues = self.e.validate(bond)
         assert not ok and len(issues) == 2
+
+    def test_a_bond_without_the_ethics_block_is_not_valid(self):
+        """validate({}) used to pass: the required ethics fields were never required."""
+        for bond in ({}, {"permissions": {}}, {"permissions": {"ethics": {}}}, {"permissions": None}):
+            ok, issues = self.e.validate(bond)
+            assert not ok and issues, bond
+        good = self.e.extend({})
+        assert self.e.validate(good) == (True, [])
+        for field, bad in (("ip_ownership", "mine"), ("indemnification", None),
+                           ("dual_use_acknowledgment", "true"), ("power_dynamics_review", 1)):
+            broken = self.e.extend({})
+            broken["permissions"]["ethics"][field] = bad
+            assert not self.e.validate(broken)[0], field
+            del broken["permissions"]["ethics"][field]
+            assert not self.e.validate(broken)[0], field
 
 
 class TestCognitive:
@@ -1031,3 +1047,75 @@ class TestPowerDynamics:
         with pytest.raises(ValueError):
             m.check_trust_asymmetry(float("nan"), 1)
         assert m.check_trust_asymmetry(4, 1)
+
+
+class TestRiskClassifierDomainRules:
+    """The domain-wide ('healthcare', '*') rule must apply for any capability, none, any case or sub-domain."""
+    from ocp.ethics.risk_classification import RiskClassifier
+    from ocp.ethics.constants import RiskTier
+    c = RiskClassifier()
+
+    @pytest.mark.parametrize("domains,caps", [
+        (["healthcare.oncology"], ["cap:other:thing"]),     # capability the matrix does not list
+        (["healthcare"], []),                               # no capability at all
+        (["healthcare.oncology"], []),                      # sub-domain, no capability
+        (["Healthcare"], ["cap:vision:imaging"]),           # domain case
+        (["healthcare"], ["CAP:Vision:Imaging"]),           # capability case
+        ([" healthcare "], []),                             # surrounding whitespace
+        (["healthcare.mental_health.x"], ["cap:nlp:summarization"]),
+    ])
+    def test_healthcare_is_always_high(self, domains, caps):
+        assert self.c.classify(domains, caps) == self.RiskTier.HIGH
+
+    def test_other_cases_unchanged(self):
+        T = self.RiskTier
+        assert self.c.classify([], []) == T.MINIMAL
+        assert self.c.classify(["research.other"], ["cap:data:clustering"]) == T.MINIMAL
+        assert self.c.classify(["research.data_analysis"], ["cap:data:clustering"]) == T.LIMITED
+        assert self.c.classify(["legal.compliance"], ["cap:nlp:classification"]) == T.LIMITED
+        assert self.c.classify(["legal.compliance"], []) == T.MINIMAL          # exact rule needs its capability
+        assert self.c.classify(["healthcare"], ["cap:custom:mil:lethal_force"]) == T.UNACCEPTABLE
+        assert self.c.classify(["healthcare", "research.data_analysis"], ["cap:data:clustering"]) == T.HIGH
+
+    def test_custom_matrix_keys_are_normalised(self):
+        c = self.RiskClassifier(custom_matrix={("Robotics", "*"): self.RiskTier.HIGH})
+        assert c.classify(["robotics.arm"], []) == self.RiskTier.HIGH
+
+
+class TestBiasValidatorTierHandling:
+    from ocp.ethics.bias import BiasValidator
+    v = BiasValidator()
+
+    @pytest.mark.parametrize("tier", ["high", "High", "HIGH", " high ", "unacceptable", "critical", "weird", "", None, 3])
+    def test_missing_disclosure_is_refused_for_high_unknown_or_malformed_tiers(self, tier):
+        ok, msg = self.v.validate(None, risk_tier=tier)
+        assert ok is False and "Missing bias_disclosure" in msg
+
+    @pytest.mark.parametrize("tier", ["minimal", "limited", "Limited", " MINIMAL "])
+    def test_low_tiers_may_omit_it(self, tier):
+        assert self.v.validate(None, risk_tier=tier) == (True, None)
+        assert self.v.validate({}, risk_tier=tier) == (True, None)
+
+    def test_default_tier_is_unchanged(self):
+        assert self.v.validate(None) == (True, None)
+
+
+class TestComplianceSkippedChecksFail:
+    from ocp.ethics.compliance_checker import EthicalComplianceChecker
+    cfg = {"ethics": {"enabled": True, "evl": {"enabled": True},
+                      "eal": {"storage_backend": "sqlite", "database_url": "sqlite:///x", "retention_days": 365},
+                      "pur": {"sync_interval_hours": 24}}}
+    rec = {"ethics_contact": "e@x", "evl_enabled": True, "risk_tier": "limited", "transparency_card_url": "https://x"}
+    did = {"service": [{"type": "OCPEthicsContact"}, {"type": "OCPTransparencyCard"}]}
+
+    def test_all_inputs_supplied_and_good_passes(self):
+        r = self.EthicalComplianceChecker().check(self.cfg, self.rec, self.did)
+        assert r.passed and not r.checks_failed
+
+    def test_missing_agent_record_or_did_document_is_not_conformant(self):
+        chk = self.EthicalComplianceChecker()
+        r = chk.check(self.cfg, None, self.did)
+        assert not r.passed and "agent_record_provided" in r.checks_failed
+        r = chk.check(self.cfg, self.rec, None)
+        assert not r.passed and "did_document_provided" in r.checks_failed
+        assert not chk.check(self.cfg).passed

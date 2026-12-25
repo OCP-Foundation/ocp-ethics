@@ -381,3 +381,15 @@ async def test_scan_never_raises_on_bad_numeric_fields_in_installed_pattern():
     msg = make_message(tags=["research"], payload={"content": "hello"})
     res = await p.scan(msg)                       # must not raise
     assert isinstance(res, list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mt,expected", [("task_request", True), ("Task_Request", True), ("task_request ", True),
+                                         ("command", True), ("knowledge_share", False), ("status", False)])
+async def test_parallel_aligned_tasks_message_type_fails_closed(mt, expected):
+    p = PUR(); p.load_defaults()
+    msg = lambda s: {"message_id": "m", "message_type": mt, "sender": {"agent_id": s}, "receiver": {"agent_id": "r"},
+                     "payload": {"job": "same"}, "metadata": {"tags": ["finance.pricing"], "ethics": {}}}
+    await p.scan(msg("did:a"))
+    hits = [m.pur_id for m in await p.scan(msg("did:b"))]
+    assert ("pur-004" in hits) is expected, (mt, hits)

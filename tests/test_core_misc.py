@@ -196,3 +196,11 @@ def test_timestamp_helpers():
     assert parse_timestamp("2026-11-05T12:00:00") is None        # naive
     assert parse_timestamp("nope") is None and parse_timestamp(None) is None
     assert format_timestamp(parse_timestamp("2026-11-05T12:00:00z")) == "2026-11-05T12:00:00.000Z"
+
+
+def test_default_evl_mode_includes_the_human_approval_gate():
+    """The default must not turn the autonomy gate off ("minimal" disables it)."""
+    from ocp.ethics.evl_modes import EVLMode
+    cfg = OCPAgentConfig()
+    assert cfg.evl_mode == "standard"
+    assert EVLMode.from_name(cfg.evl_mode).is_step_enabled("autonomy_gate")

@@ -188,6 +188,22 @@ def physical_domains_in(domains) -> set[str]:
     return domains_matching(domains, PHYSICAL_ACTUATOR_DOMAINS)
 
 
+# Message types that carry information or lifecycle notices and cannot, by themselves, ask a receiver to
+# DO something. Everything else (task_request, any unknown or differently spelled type) is treated as
+# actuating, so the human-approval gate fails closed instead of keying on one exact spelling.
+NON_ACTUATING_MESSAGE_TYPES = frozenset([
+    "knowledge_share", "status", "cascade", "bond_revoke", "decommission_notice",
+    # ethics-protocol messages (see message_ethics.ETHICS_MESSAGE_TYPES): reports and notices, not actions
+    "ethics_report", "ethics_appeal", "pur_update", "sanctions_screen", "cascade_alert",
+])
+
+
+def is_actuating_message_type(message_type) -> bool:
+    """True unless ``message_type`` (ASCII-stripped, lowercased) is a known non-actuating type.
+    Non-strings and unknown values are actuating (fail closed)."""
+    return normalize_tag(message_type) not in NON_ACTUATING_MESSAGE_TYPES
+
+
 def _as_dict(x) -> dict:
     return x if isinstance(x, dict) else {}
 

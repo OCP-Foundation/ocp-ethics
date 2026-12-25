@@ -1,6 +1,6 @@
 """One-call setup for post-quantum (hybrid Ed25519 + ML-DSA) signing.
 
-    suite = PostQuantumSuite.create()                 # phase 1: both signatures required
+    suite = PostQuantumSuite.create()                 # phase 3 (strict): legacy Ed25519-only rejected
     eal = suite.eal(node_id="did:ocp:mainnet:node-1")
     consent_mgr = suite.consent_manager()
     token = consent_mgr.issue(..., signer=suite.sign)
@@ -11,7 +11,7 @@ signer, verifier and policy by hand. It refuses unsafe configurations (phase 0 i
 insecure test stub is never a default) and fails loudly if ML-DSA is unavailable.
 
 Scope: this makes SIGNATURES post-quantum ready. It does not secure transport (TLS), and legacy
-Ed25519-only signatures stay acceptable below phase 3 -- see :meth:`describe` / :meth:`warnings`.
+Ed25519-only signatures are rejected by default (phase 3) and acceptable only below it -- see :meth:`describe` / :meth:`warnings`.
 The key pair holds secret material: do not log or serialise the suite; use :meth:`public_key`,
 :meth:`registry` or :meth:`did_document` to share only public data.
 """
@@ -42,13 +42,13 @@ class PostQuantumSuite:
     # ------------------------------------------------------------------ construction
 
     @classmethod
-    def create(cls, *, phase: int = 1, pq_algorithm: PQAlgorithm = PQAlgorithm.ML_DSA_65,
+    def create(cls, *, phase: int = 3, pq_algorithm: PQAlgorithm = PQAlgorithm.ML_DSA_65,
                require_pq_after: str = "", provider: Optional[PQCryptoProvider] = None,
                keypair: Optional[HybridKeyPair] = None) -> "PostQuantumSuite":
         """Create a suite (generating a key pair unless one is supplied).
 
-        ``phase``: 1 = both signatures required (default), 2 = PQ required, 3 = PQ only (legacy
-        Ed25519 rejected). Phase 0 (classical only) is refused: it is not post-quantum.
+        ``phase``: 3 = PQ required, legacy Ed25519-only rejected (default); 2 = PQ required; 1 = both
+        signatures required, legacy Ed25519-only still accepted (explicit opt-in, logs a warning). Phase 0 (classical only) is refused: it is not post-quantum.
         ``require_pq_after``: ISO-8601 deadline after which the effective phase is forced to 3.
         ``provider``: defaults to the real ML-DSA provider; supply another only deliberately.
         """

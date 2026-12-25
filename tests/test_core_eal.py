@@ -13,7 +13,7 @@ R = EVLResult(status="PASS", checks_performed=["prohibited_use_scan"], warnings=
 def make_eal(keys=None, storage=None):
     if keys:
         return EAL("node-1", signer=keys.sign, verifier=keys.verify, storage=storage)
-    return EAL("node-1", storage=storage)
+    return EAL("node-1", storage=storage, insecure_allow_unsigned=True)
 
 
 async def fill(eal, n=3):
@@ -236,3 +236,22 @@ def test_entry_roundtrip():
     assert EALEntry.from_dict(e.to_dict()).compute_hash() == e.compute_hash()
     with pytest.raises(ValueError):
         EALEntry.from_dict({"bogus": 1})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", ["", None, b"sig", 5])
+async def test_signer_returning_nothing_never_writes_an_unsigned_entry(bad):
+    eal = EAL("n", signer=lambda b: bad)
+    with pytest.raises(ValueError, match="empty or non-string signature"):
+        await eal.log("m", "knowledge_share", "a", "b", "PASS")
+    assert eal.length == 0
+
+
+@pytest.mark.asyncio
+async def test_async_signer_empty_is_refused_and_a_good_signer_still_works():
+    async def empty(b):
+        return ""
+    with pytest.raises(ValueError):
+        await EAL("n", signer=empty).log("m", "t", "a", "b", "PASS")
+    e = await EAL("n", signer=lambda b: "ab" * 64).log("m", "t", "a", "b", "PASS")
+    assert e.signature == "ab" * 64

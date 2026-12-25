@@ -36,7 +36,7 @@ class TestConstruction:
     def test_defaults(self, suite):
         d = suite.describe()
         assert d["signature_scheme"] == "Ed25519+ML-DSA-65"
-        assert d["configured_phase"] == 1 and d["legacy_ed25519_accepted"] is True
+        assert d["configured_phase"] == 3 and d["legacy_ed25519_accepted"] is False
         assert d["provider"] == "CryptographyPQProvider" and d["provider_is_insecure_stub"] is False
         assert d["signature_bytes"] == 3373
 
@@ -80,9 +80,9 @@ class TestConstruction:
 
     def test_warnings_are_honest(self, suite):
         w = " ".join(suite.warnings())
-        assert "legacy Ed25519-only" in w and "TLS" in w
-        w3 = " ".join(PostQuantumSuite.create(phase=3).warnings())
-        assert "legacy Ed25519-only" not in w3 and "TLS" in w3
+        assert "legacy Ed25519-only" not in w and "TLS" in w
+        w1 = " ".join(PostQuantumSuite.create(phase=1).warnings())
+        assert "legacy Ed25519-only" in w1 and "TLS" in w1
 
 
 class TestSecrets:

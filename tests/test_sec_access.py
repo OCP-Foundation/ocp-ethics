@@ -257,12 +257,12 @@ class TestSanctions:
             normalize_name(None)
 
     def test_different_names_not_matched(self):
-        s = SanctionsScreener()
+        s = SanctionsScreener(require_full_coverage=False)  # explicit opt-in: only the local list is consulted
         s.add_to_blocklist("Acme Corp")
         assert run(s.screen("Acme Industries")).cleared
 
     def test_cache_invalidated_on_blocklist_change(self):
-        s = SanctionsScreener()
+        s = SanctionsScreener(require_full_coverage=False)
         assert run(s.screen("Bad Actor")).cleared          # cached as cleared
         s.add_to_blocklist("Bad Actor")
         assert not run(s.screen("Bad Actor")).cleared      # must not serve stale clearance

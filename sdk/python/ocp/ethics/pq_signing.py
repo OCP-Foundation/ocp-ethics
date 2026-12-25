@@ -15,11 +15,14 @@ malformed input and use PUBLIC key material only.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Callable, Optional
 
 from ocp.ethics.post_quantum import (
     HybridKeyPair, HybridSignature, HybridSigner, ed25519_verify,
 )
+
+_log = logging.getLogger(__name__)
 
 HYBRID_TYPE = "OcpHybridSignature2026"
 MAX_SIGNATURE_CHARS = 64 * 1024  # largest ML-DSA-87 hybrid is ~10 KB of hex/JSON
@@ -68,8 +71,11 @@ def hybrid_verifier(signer: HybridSigner, keypair: HybridKeyPair, *,
     """Return a ``verifier(bytes, signature) -> bool`` for EAL.
 
     ``accept_legacy_ed25519``: None (default) accepts legacy bare-hex Ed25519 signatures
-    while the effective phase is < 3; True/False forces the policy.
+    only while the effective phase is < 3 (the default phase is 3, so they are rejected);
+    True/False forces the policy. True is an explicit opt-in and logs a warning.
     """
+    if accept_legacy_ed25519:
+        _log.warning("hybrid verifier accepts legacy Ed25519-only signatures (accept_legacy_ed25519=True)")
     public = keypair.public_only()
 
     def verify(data: bytes, signature: str) -> bool:

@@ -1,5 +1,10 @@
 # Post-quantum migration runbook (Python SDK)
 
+> **Default changed (2026-12-24):** new work is hybrid-signed and verifiers default to **phase 3** (legacy Ed25519-only rejected).
+> `PostQuantumSuite.create()` and `PQMigrationConfig()` are phase 3; `EAL` requires a signer. Phases 1 and 2 below are now explicit
+> opt-ins for deployments that still hold legacy records or partners, and each logs a warning. Historical (legacy) records are
+> verified with an archive verifier, not by lowering the live phase.
+
 For operators moving an OCP deployment from Ed25519-only signatures to hybrid Ed25519 + ML-DSA (FIPS 204).
 Scope: **signatures** on audit-log entries, consent tokens, PUR updates, human approvals, verifiable credentials and
 verifiable-EVL proofs. Transport security (TLS) is out of scope. Background: `specs/CANONICAL.md` section 3.3.1 (format and
@@ -15,7 +20,7 @@ verifier accepts.
 | 0 | Ed25519 half valid | accepted | Today's behaviour. `PostQuantumSuite` refuses it: it is not post-quantum. |
 | 1 | BOTH halves valid | accepted | Rollout. Everything new is hybrid; old records and old signers still work. |
 | 2 | ML-DSA half valid | accepted | Transition. A hybrid signature must carry a valid PQ half; stripping it fails. |
-| 3 | ML-DSA half valid | **rejected** | Target. Only now does a forged classical signature stop verifying. |
+| 3 (default) | ML-DSA half valid | **rejected** | Default. Only now does a forged classical signature stop verifying. |
 
 Important: in phases 1 and 2, anyone who can forge an Ed25519 signature (a future quantum attacker) can still present a
 **legacy-form** signature and have it accepted. The protection against "harvest now, forge later" only becomes complete at
@@ -31,12 +36,12 @@ phase 3. `suite.describe()["legacy_ed25519_accepted"]` and `suite.warnings()` re
   of them must verify.
 - Plan key storage (HSM or equivalent). The suite holds secret keys in memory only.
 
-### 2. Phase 1: sign hybrid, accept both
+### 2. Phase 1: sign hybrid, accept both (explicit opt-in; only if you have legacy signers or records)
 
 ```python
 from ocp.ethics import PostQuantumSuite
 
-suite = PostQuantumSuite.create(phase=1)          # generates an Ed25519 + ML-DSA-65 identity
+suite = PostQuantumSuite.create(phase=1)          # explicit downgrade, logs a warning; generates an Ed25519 + ML-DSA-65 identity
 eal = suite.eal(node_id="did:ocp:mainnet:node-1")
 consent_mgr = suite.consent_manager()
 print(suite.describe())
@@ -63,10 +68,10 @@ Advance only when all of the following hold:
 `PostQuantumSuite.create(phase=2, keypair=suite.keypair)` reuses the same identity. It rejects a hybrid signature whose PQ
 half is missing or invalid. It still accepts legacy-form signatures, so it mainly protects against stripping attacks.
 
-### 5. Phase 3: reject legacy
+### 5. Phase 3: reject legacy (the default)
 
 ```python
-suite = PostQuantumSuite.create(phase=3, keypair=suite.keypair)
+suite = PostQuantumSuite.create(keypair=suite.keypair)   # phase 3 is the default
 ```
 
 Or set a deadline so the switch happens even if nobody remembers to flip it:
@@ -99,7 +104,9 @@ Consent tokens are short-lived: let legacy tokens expire rather than migrating t
 
 ## Rollback
 
-Phases are verifier policy, so rolling back means constructing the suite with a lower phase (for example `phase=1`). Records
+Phases are verifier policy, so rolling back means constructing the suite with a lower phase (for example `phase=1`), or
+building a verifier with `accept_legacy_ed25519=True`; no code change is needed. A warning is logged each time, and you should
+alert on it (an automatic downgrade alert is not built in). Records
 already signed as hybrid remain valid. Do not roll back past a point where you have destroyed the Ed25519 key you need to verify
 legacy history.
 
@@ -107,8 +114,9 @@ legacy history.
 
 - **A signing key may be compromised:** `registry.revoke(key_id, at=now, compromised=True)`, rotate, republish the DID
   document. Compromised keys are rejected for all times unless a verifier opts in with independent evidence.
-- **ML-DSA is found weak:** hybrid mode is the mitigation: the Ed25519 half still protects against non-quantum attackers while you
-  rotate to another algorithm. Moving to a different PQ algorithm needs a new `signing_algorithm`; there is no automatic fallback
+- **ML-DSA is found weak:** at phase 1 (both halves required) the Ed25519 half still protects against non-quantum attackers while you
+  rotate to another algorithm. At phase 2 and 3 (the default) the verifier checks ONLY the ML-DSA half, so a break of ML-DSA means
+  forgeries verify; move verifiers to phase 1 immediately while you rotate. Moving to a different PQ algorithm needs a new `signing_algorithm`; there is no automatic fallback
   (the default `fallback_signing` setting, SLH-DSA, is not supported by the current backend).
 
 ## What this does not cover

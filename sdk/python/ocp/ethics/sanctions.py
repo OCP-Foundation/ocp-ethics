@@ -9,8 +9,11 @@ Honesty rules:
   * ``unchecked_lists`` names the standard lists that were NOT consulted and
     ``complete`` is True only when every standard list was covered.
   * ``cleared`` means "no match in the lists checked and no provider error".
-    Construct with ``require_full_coverage=True`` to make ``cleared`` False
-    unless all standard lists were covered.
+    By default (``require_full_coverage=True``) ``cleared`` is False unless all standard
+    lists were covered, so a screener with no provider can never report a clean result.
+    Pass ``require_full_coverage=False`` only to accept partial coverage knowingly.
+  * Matching is EXACT on the normalised name (Unicode-folded, common look-alike letters folded,
+    corporate suffixes dropped). It is not fuzzy: a different trading name or spelling does not match.
 """
 from __future__ import annotations
 import re
@@ -26,6 +29,17 @@ _CORP_SUFFIXES = frozenset({
 })
 _PUNCT = re.compile(r"[^\w\s]|_", re.UNICODE)
 
+# Common Cyrillic / Greek letters that render like Latin ones. NFKC/NFKD do not fold them, so without this a
+# sanctioned name written with one look-alike letter would not match the blocklist. Not a full Unicode
+# confusables table: matching remains EXACT on the normalised name (no fuzzy or transliteration matching).
+_CONFUSABLES = str.maketrans({
+    "а": "a", "в": "b", "е": "e", "к": "k", "м": "m", "н": "h", "о": "o",
+    "р": "p", "с": "c", "т": "t", "у": "y", "х": "x", "і": "i", "ј": "j",
+    "ѕ": "s", "ӏ": "l", "ԁ": "d",
+    "α": "a", "β": "b", "ε": "e", "ι": "i", "κ": "k", "ν": "v", "ο": "o",
+    "ρ": "p", "τ": "t", "υ": "u", "χ": "x", "η": "n",
+})
+
 
 def normalize_name(name: str) -> str:
     """Canonical form for sanctions matching and cache keys.
@@ -40,7 +54,7 @@ def normalize_name(name: str) -> str:
     s = "".join(ch for ch in s if unicodedata.category(ch) not in ("Cf", "Cc") or ch.isspace())
     s = unicodedata.normalize("NFKD", s)
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
-    s = s.casefold()
+    s = s.casefold().translate(_CONFUSABLES)
     s = _PUNCT.sub(" ", s)
     tokens = s.split()
     if tokens and tokens[0] == "the" and len(tokens) > 1:
@@ -84,7 +98,7 @@ class SanctionsScreener:
     LISTS = ["OFAC_SDN", "EU_CONSOLIDATED", "UN_SECURITY_COUNCIL"]
     MAX_CACHE = 10000
 
-    def __init__(self, list_provider=None, require_full_coverage: bool = False):
+    def __init__(self, list_provider=None, require_full_coverage: bool = True):
         self.list_provider = list_provider
         self.require_full_coverage = require_full_coverage
         self._cache: dict[str, SanctionsResult] = {}

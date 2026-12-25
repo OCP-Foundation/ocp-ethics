@@ -43,7 +43,10 @@ class BiasValidator:
     def validate(self, disclosure: dict | None, risk_tier: str = "limited") -> tuple[bool, str | None]:
         """Returns (is_valid, warning_message)."""
         if not disclosure:
-            if risk_tier in ("high", "unacceptable"):
+            # Only the known low tiers may omit a disclosure. An unknown, mis-cased or non-string tier is
+            # treated as high risk (strict), not as an exemption.
+            tier = risk_tier.strip().lower() if isinstance(risk_tier, str) else ""
+            if tier not in ("minimal", "limited"):
                 return False, "Missing bias_disclosure on high-risk payload"
             return True, None
         if not isinstance(disclosure, dict):

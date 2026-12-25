@@ -151,7 +151,8 @@ def _real_eal_entries(signed=True):
     from conftest import TestKeys, make_message
     keys = TestKeys()
     eal = EAL(node_id="did:ocp:testnet:node-1", signer=keys.sign if signed else None,
-              verifier=keys.verify if signed else None)
+              verifier=keys.verify if signed else None,
+              insecure_allow_unsigned=not signed)
     pur = PUR()
     pur.load_defaults()
     cm = ConsentManager(verifier=keys.consent_verifier)
@@ -355,7 +356,7 @@ def test_real_evl_result_dict_validates_in_metadata():
     keys = TestKeys()
     pur = PUR()
     pur.load_defaults()
-    evl = EVL(pur=pur, eal=EAL(node_id="did:ocp:testnet:n"), consent_mgr=ConsentManager(verifier=keys.consent_verifier),
+    evl = EVL(pur=pur, eal=EAL(node_id="did:ocp:testnet:n", insecure_allow_unsigned=True), consent_mgr=ConsentManager(verifier=keys.consent_verifier),
               mode=EVLMode.minimal())
     ok = run(evl.validate(make_message(tags=["general"])))
     rej = run(evl.validate(make_message(tags=["healthcare"], msg_id="msg-x-2")))

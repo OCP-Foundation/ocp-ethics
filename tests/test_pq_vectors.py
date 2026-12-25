@@ -109,3 +109,18 @@ def test_go_derives_the_same_keys_from_seeds_and_signs_the_same_format():
     assert pq_pk.hex() == go["key"]["pq_public_key_hex"]
     sig = json.loads(next(c for c in go["cases"] if c["id"] == "go-valid-p1")["signature"])
     assert list(sig) == sorted(sig) and sig["type"] == "OcpHybridSignature2026"
+
+
+P3_DEFAULT_CASES = [(f, c) for f, c in CASES if c["phase"] == 3 and c["accept_legacy_ed25519"] is None]
+
+
+def test_default_policy_vectors_exist():
+    assert len(P3_DEFAULT_CASES) >= 8 and {c["expected"] for _, c in P3_DEFAULT_CASES} == {True, False}
+
+
+@pytest.mark.parametrize("name,c", P3_DEFAULT_CASES, ids=lambda x: x if isinstance(x, str) else x["id"])
+def test_default_policy_matches_phase_3_vectors(name, c):
+    """Test plan B9/D1: the DEFAULT policy (no phase given) gives the phase-3 verdict."""
+    v = _load(name)
+    verify = hybrid_verifier(HybridSigner(PQMigrationConfig(), CryptographyPQProvider()), _public(v))
+    assert verify(bytes.fromhex(c["message_hex"]), c["signature"]) is c["expected"], c["description"]

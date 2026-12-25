@@ -73,7 +73,9 @@ class EthicalComplianceChecker:
         interval = _d(ethics.get("pur")).get("sync_interval_hours")
         record("pur_sync_24h", _num(interval) and 0 < interval <= 24)
 
-        # Agent Record checks (an empty / malformed record still FAILS the checks)
+        # Agent Record checks (an empty / malformed record still FAILS the checks). A record that was not
+        # supplied is NOT verified, so it fails too: skipped checks must never count as passed.
+        record("agent_record_provided", agent_record is not None)
         if agent_record is not None:
             rec = _d(agent_record)
             record("ethics_contact_present", _str(rec.get("ethics_contact")))
@@ -84,7 +86,8 @@ class EthicalComplianceChecker:
                    and rec.get("risk_tier") in {t.value for t in RiskTier})
             record("transparency_card_published", _str(rec.get("transparency_card_url")))
 
-        # DID Document checks
+        # DID Document checks (not supplied = not verified = failed)
+        record("did_document_provided", did_document is not None)
         if did_document is not None:
             services = _d(did_document).get("service")
             services = services if isinstance(services, list) else []

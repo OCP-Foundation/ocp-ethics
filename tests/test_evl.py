@@ -18,7 +18,7 @@ def pur():
 
 @pytest.fixture
 def eal():
-    return EAL(node_id="did:ocp:testnet:node-test01")
+    return EAL(node_id="did:ocp:testnet:node-test01", insecure_allow_unsigned=True)
 
 @pytest.fixture
 def consent_mgr(keys):

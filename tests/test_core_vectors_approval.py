@@ -168,7 +168,7 @@ def _evl_for(v):
         return approver_id == v["key"]["approver_id"]
     pur = PUR()
     pur.load_defaults()
-    return EVL(pur=pur, eal=EAL("node-v"), consent_mgr=ConsentManager(insecure_allow_unsigned=True),
+    return EVL(pur=pur, eal=EAL("node-v", insecure_allow_unsigned=True), consent_mgr=ConsentManager(insecure_allow_unsigned=True),
                mode="standard", approval_verifier=verifier, approval_max_age_seconds=10 ** 9)
 
 

@@ -203,7 +203,7 @@ async def test_tool_exception_becomes_tool_error():
     class Boom:
         def request(self, *a):
             raise RuntimeError("x")
-    r = await run(mcp.OCPMCPServer(node_client=Boom()), call("ocp_bond", {"peer_id": "p"}))
+    r = await run(mcp.OCPMCPServer(node_client=Boom()), call("ocp_bond", {"peer_id": "did:p"}))
     assert r["result"]["isError"] is True
 
 
@@ -282,3 +282,78 @@ async def test_share_knowledge_validates_consent_field_types(bad):
     r = await run(mcp.OCPMCPServer(node_client=FakeClient(), evl=StubEVL(), sender_id="did:s"),
                   call("ocp_share_knowledge", args))
     assert r["error"]["code"] == mcp.INVALID_PARAMS
+
+
+# ---------------------------------------------------------------- ocp_bond hardening (model-supplied arguments)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("peer", ["p", "http://evil", "did:x y", "did:x\nz", "did:" + "a" * 300])
+async def test_bond_rejects_bad_peer_ids_without_contacting_the_node(peer):
+    c = FakeClient()
+    r = await run(mcp.OCPMCPServer(node_client=c), call("ocp_bond", {"peer_id": peer}))
+    assert r["result"]["isError"] is True and "invalid_peer_id" in r["result"]["content"][0]["text"]
+    assert c.calls == []
+
+
+@pytest.mark.asyncio
+async def test_bond_permissions_are_default_deny_and_allow_listed():
+    c = FakeClient()
+    s = mcp.OCPMCPServer(node_client=c)
+    r = await run(s, call("ocp_bond", {"peer_id": "did:x", "permissions": {"admin": True}}))
+    assert r["result"]["isError"] is True and "permission_not_allowed" in r["result"]["content"][0]["text"]
+    assert c.calls == []
+    s2 = mcp.OCPMCPServer(node_client=c, allowed_bond_permissions=["read"])
+    assert (await run(s2, call("ocp_bond", {"peer_id": "did:x", "permissions": {"read": True}})))["result"]["isError"] is False
+    r = await run(s2, call("ocp_bond", {"peer_id": "did:x", "permissions": {"read": True, "admin": True}}))
+    assert r["result"]["isError"] is True and len(c.calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", [False, None, "yes", "raise"])
+async def test_bond_approver_must_return_exactly_true(verdict):
+    c = FakeClient()
+
+    def approver(peer, perms):
+        if verdict == "raise":
+            raise RuntimeError("x")
+        return verdict
+    r = await run(mcp.OCPMCPServer(node_client=c, bond_approver=approver), call("ocp_bond", {"peer_id": "did:x"}))
+    assert r["result"]["isError"] is True and "bond_not_approved" in r["result"]["content"][0]["text"]
+    assert c.calls == []
+
+
+@pytest.mark.asyncio
+async def test_bond_approver_true_sync_and_async_sends_the_bond():
+    seen = []
+
+    async def approver(peer, perms):
+        seen.append((peer, perms))
+        return True
+    c = FakeClient()
+    r = await run(mcp.OCPMCPServer(node_client=c, bond_approver=approver), call("ocp_bond", {"peer_id": "did:x"}))
+    assert r["result"]["isError"] is False and seen == [("did:x", {})] and len(c.calls) == 1
+    c2 = FakeClient()
+    r = await run(mcp.OCPMCPServer(node_client=c2, bond_approver=lambda p, q: True), call("ocp_bond", {"peer_id": "did:x"}))
+    assert r["result"]["isError"] is False and len(c2.calls) == 1
+
+
+def test_node_client_sends_bearer_token_and_never_leaks_it():
+    sent = {}
+
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n): return b"{}"
+
+    class Opener:
+        def open(self, req, timeout=None):
+            sent.update(dict(req.header_items()))
+            return Resp()
+    cl = mcp.HttpNodeClient("https://node.example.org", ["node.example.org"], auth_token="s3cret")
+    cl._opener = Opener()
+    assert cl.request("POST", "/x", {}) == {}
+    assert sent["Authorization"] == "Bearer s3cret"
+    assert "s3cret" not in repr(vars(mcp.HttpNodeClient("https://node.example.org", ["node.example.org"])))
+    for bad in ["", "a\nb", "a\rb", 5]:
+        with pytest.raises(ValueError):
+            mcp.HttpNodeClient("https://node.example.org", ["node.example.org"], auth_token=bad)

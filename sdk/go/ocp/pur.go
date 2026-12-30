@@ -131,18 +131,24 @@ type observation struct {
 	sender string
 }
 
+// ProtectedPURIDs are the rules that stop lethal automation, child exploitation and social scoring. An
+// ordinary signed update cannot weaken, replace or remove them: changes to these ids verify only under the
+// SEPARATE floor verifier (SetProtectedVerifier) and are refused outright when none is configured.
+var ProtectedPURIDs = map[string]struct{}{"pur-006": {}, "pur-009": {}, "pur-010": {}}
+
 // PUR is the Prohibited Use Registry. Safe for concurrent use.
 type PUR struct {
-	mu               sync.Mutex
-	verifier         PURVerifier
-	trustedIssuers   map[string]struct{}
-	consentValidator ConsentValidatorFunc
-	clock            func() time.Time
-	patterns         map[string]*ProhibitedUsePattern
-	order            []string
-	version          int
-	highWater        map[string]int
-	obs              map[string][]observation
+	mu                sync.Mutex
+	verifier          PURVerifier
+	protectedVerifier PURVerifier
+	trustedIssuers    map[string]struct{}
+	consentValidator  ConsentValidatorFunc
+	clock             func() time.Time
+	patterns          map[string]*ProhibitedUsePattern
+	order             []string
+	version           int
+	highWater         map[string]int
+	obs               map[string][]observation
 }
 
 // NewPUR creates an empty registry. verifier may be nil, in which case Update
@@ -155,6 +161,14 @@ func NewPUR(verifier PURVerifier) *PUR {
 		highWater: map[string]int{},
 		obs:       map[string][]observation{},
 	}
+}
+
+// SetProtectedVerifier installs the separate, higher-authority floor verifier. It is required to change any
+// id in ProtectedPURIDs; the ordinary verifier never is. Use a different key from the ordinary one.
+func (p *PUR) SetProtectedVerifier(v PURVerifier) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.protectedVerifier = v
 }
 
 // SetTrustedIssuers restricts which issuers Update accepts (nil/empty = any
@@ -347,13 +361,19 @@ func (p *PUR) checkStructure(e *ProhibitedUsePattern) error {
 }
 
 func (p *PUR) verifyEntry(e *ProhibitedUsePattern) (err error) {
-	if p.verifier == nil {
+	verifier := p.verifier
+	if _, protected := ProtectedPURIDs[e.PURID]; protected {
+		if p.protectedVerifier == nil {
+			return errors.New("protected rule: no protected verifier configured")
+		}
+		verifier = p.protectedVerifier
+	} else if verifier == nil {
 		return errors.New("no verifier configured")
 	}
 	if e.IssuedBy == "" || e.Signature == "" {
 		return errors.New("missing issued_by/signature")
 	}
-	if p.trustedIssuers != nil {
+	if _, protected := ProtectedPURIDs[e.PURID]; !protected && p.trustedIssuers != nil {
 		if _, ok := p.trustedIssuers[e.IssuedBy]; !ok {
 			return errors.New("untrusted issuer")
 		}
@@ -367,7 +387,7 @@ func (p *PUR) verifyEntry(e *ProhibitedUsePattern) (err error) {
 			err = errors.New("verifier panic")
 		}
 	}()
-	if !p.verifier.Verify(e.IssuedBy, data, e.Signature) {
+	if !verifier.Verify(e.IssuedBy, data, e.Signature) {
 		return errors.New("invalid signature")
 	}
 	return nil

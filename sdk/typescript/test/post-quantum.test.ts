@@ -24,7 +24,7 @@ test('vector file sanity', () => {
 for (const c of V.cases) {
   test(`vector ${c.id}: ${c.description}`, { skip }, () => {
     const got = verifyHybrid(Buffer.from(c.message_hex, 'hex'), c.signature, KEY, {
-      phase: c.phase, acceptLegacyEd25519: c.accept_legacy_ed25519,
+      phase: c.phase, acceptLegacyEd25519: c.accept_legacy_ed25519, pqOnly: c.pq_only === true,
     });
     assert.equal(got, c.expected);
   });
@@ -99,7 +99,7 @@ test('signHybrid -> verifyHybrid round trip in every phase, with public keys onl
   const parsed = JSON.parse(sig);
   assert.deepEqual(Object.keys(parsed), Object.keys(parsed).slice().sort());          // sorted keys
   assert.equal(parsed.type, HYBRID_TYPE);
-  assert.equal(parsed.transitionMode, 'pq_only');                                        // strict default (phase 3)
+  assert.equal(parsed.transitionMode, 'strict');                                        // strict default (phase 3)
   assert.equal(JSON.parse(signHybrid(msg, kp, { phase: 1 })).transitionMode, 'hybrid');
   assert.ok(sig.length < 5000 && !sig.includes('='));                                   // base64url, unpadded
 });
@@ -163,6 +163,19 @@ test('default policy matches every phase-3 vector', { skip }, () => {
   const p3 = V.cases.filter((c: any) => c.phase === 3 && c.accept_legacy_ed25519 === null);
   assert.ok(p3.length >= 5 && new Set(p3.map((c: any) => c.expected)).size === 2);
   for (const c of p3) {
-    assert.equal(verifyHybrid(Buffer.from(c.message_hex, 'hex'), c.signature, KEY), c.expected, c.id);
+    assert.equal(verifyHybrid(Buffer.from(c.message_hex, 'hex'), c.signature, KEY, { pqOnly: c.pq_only === true }), c.expected, c.id);
   }
+});
+
+test('phase 3 requires BOTH halves; pqOnly is an explicit opt-in that never rescues a missing PQ half', { skip }, () => {
+  const kp = generateHybridKeyPair();
+  const msg = Buffer.from('entry bytes');
+  const wire = JSON.parse(signHybrid(msg, kp));
+  const noClassical = JSON.stringify({ ...wire, classicalSignature: '' });
+  const noPq = JSON.stringify({ ...wire, postQuantumSignature: '' });
+  const pub = publicKeyOf(kp);
+  assert.equal(verifyHybrid(msg, noClassical, pub), false, 'default rejects a missing Ed25519 half');
+  assert.equal(verifyHybrid(msg, noClassical, pub, { pqOnly: true }), true);
+  assert.equal(verifyHybrid(msg, noPq, pub, { pqOnly: true }), false);
+  assert.equal(verifyHybrid(msg, noClassical, pub, { phase: 1 }), false);
 });

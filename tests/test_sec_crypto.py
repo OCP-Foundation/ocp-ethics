@@ -153,12 +153,17 @@ class TestHybridPhases:
         bad_pq = HybridSignature(sig.classical_algorithm, sig.pq_algorithm, sig.classical_signature, b"q" * 3293)
         assert not s.verify(kp, b"m", bad_pq)[0]
 
-    def test_phase3_pq_only(self):
+    def test_phase3_requires_both_halves(self):
         s = _signer(3)
         kp = s.generate_keypair()
         sig = s.sign(kp, b"m")
-        assert sig.transition_mode == "pq_only"
+        assert sig.transition_mode == "strict"
         assert s.verify(kp, b"m", sig)[0]
+        no_classical = HybridSignature(sig.classical_algorithm, sig.pq_algorithm, b"", sig.pq_signature)
+        ok, reason = s.verify(kp, b"m", no_classical)
+        assert not ok and "both" in reason
+        # explicit opt-in: ML-DSA alone is enough, but never without a valid PQ half
+        assert HybridSigner(PQMigrationConfig(phase=3, pq_only=True), s.provider).verify(kp, b"m", no_classical)[0]
         no_pq = HybridSignature(sig.classical_algorithm, sig.pq_algorithm, sig.classical_signature, b"")
         ok, reason = s.verify(kp, b"m", no_pq)
         assert not ok and "Phase 3" in reason

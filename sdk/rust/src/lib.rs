@@ -29,5 +29,5 @@ pub use evl::{
     EVL,
 };
 pub use pur::{
-    capability_hit, glob_match, PURMatch, ProhibitedUsePattern, PurError, PurSeverity, PurVerifier, PUR,
+    capability_hit, glob_match, PURMatch, ProhibitedUsePattern, PurError, PurSeverity, PurVerifier, PROTECTED_PUR_IDS, PUR,
 };

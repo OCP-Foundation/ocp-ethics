@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ConsentManager, EVLCode, PUR, PUREntry, consentContentHash, consentSigningBytes, purSigningBytes,
+  ConsentManager, EVLCode, PROTECTED_PUR_IDS, PUR, PUREntry, consentContentHash, consentSigningBytes, purSigningBytes,
   tokenToWire, tokenFromWire, tokenCoversDomain, ConsentToken,
 } from '../src/index';
 import { iso, keypair, loadJson, message } from './helpers';
@@ -128,7 +128,8 @@ test('PUR update: unsigned / unverifiable / forged / untrusted updates fail clos
 
 test('PUR update: version downgrade / replay rejected, incl. defaults and after replacement', () => {
   const k = keypair();
-  const pur = new PUR({ verifier: (_i, b, s) => k.verify(b, s) }); pur.loadDefaults();
+  // pur-006 is a protected rule: its updates need the floor key (here the same test key, since this test is about versions)
+  const pur = new PUR({ verifier: (_i, b, s) => k.verify(b, s), protectedVerifier: (_i, b, s) => k.verify(b, s) }); pur.loadDefaults();
   assert.equal(pur.update(signedEntry({ purId: 'pur-006', version: 1 }, k)), false, 'same version as default');
   assert.equal(pur.update(signedEntry({ purId: 'pur-006', version: 3 }, k)), true);
   assert.equal(pur.update(signedEntry({ purId: 'pur-006', version: 2 }, k)), false, 'downgrade');
@@ -299,4 +300,41 @@ test('consent: interop with the Python reference (signing bytes + content hash)'
   assert.equal(dec(consentSigningBytes(tok)), py.consent_signing_json);
   assert.equal(consentContentHash(tok), py.consent_hash);
   assert.deepEqual(tokenToWire(tok), py.consent_token);
+});
+
+// ---------------------------------------------------------------- protected rules (the floor)
+
+test('protected rules are exactly pur-006, pur-009, pur-010', () => {
+  assert.deepEqual([...PROTECTED_PUR_IDS].sort(), ['pur-006', 'pur-009', 'pur-010']);
+});
+
+for (const purId of ['pur-006', 'pur-009', 'pur-010']) {
+  test(`${purId}: an ordinary signed update cannot downgrade it; insecureAllowUnsigned cannot either`, async () => {
+    const k = keypair();
+    const ordinary = new PUR({ verifier: (_i, b, s) => k.verify(b, s) }); ordinary.loadDefaults();
+    assert.equal(ordinary.update(signedEntry({ purId, version: 99, severity: 'warn' }, k)), false);
+    assert.equal(ordinary.getPattern(purId)!.severity, 'block');
+    assert.equal(await ordinary.updateAsync(signedEntry({ purId, version: 99, severity: 'warn' }, k)), false);
+    const loose = new PUR({ insecureAllowUnsigned: true }); loose.loadDefaults();
+    assert.equal(loose.update({ ...signedEntry({ purId, version: 99, severity: 'warn' }, k), signature: '', issuedBy: '' }), false);
+    assert.equal(loose.getPattern(purId)!.severity, 'block');
+  });
+}
+
+test('protected rules change only under the separate floor key; the floor key does not open ordinary rules', async () => {
+  const ord = keypair();
+  const floor = keypair();
+  const pur = new PUR({
+    verifier: (_i, b, s) => ord.verify(b, s),
+    protectedVerifier: (_i, b, s) => floor.verify(b, s),
+  });
+  pur.loadDefaults();
+  assert.equal(pur.update(signedEntry({ purId: 'pur-009', version: 5 }, ord)), false, 'ordinary key refused');
+  assert.equal(pur.update({ ...signedEntry({ purId: 'pur-009', version: 5 }, floor), signature: '' }), false, 'unsigned refused');
+  assert.equal(pur.update(signedEntry({ purId: 'pur-009', version: 5 }, floor)), true, 'floor key accepted');
+  assert.equal(await pur.updateAsync(signedEntry({ purId: 'pur-010', version: 5 }, floor)), true);
+  assert.equal(pur.update(signedEntry({ purId: 'pur-100', version: 1 }, ord)), true, 'ordinary rule, ordinary key');
+  assert.equal(pur.update(signedEntry({ purId: 'pur-101', version: 1 }, floor)), false, 'floor key is not an ordinary key');
+  const boom = new PUR({ protectedVerifier: () => { throw new Error('x'); } }); boom.loadDefaults();
+  assert.equal(boom.update(signedEntry({ purId: 'pur-006', version: 9 }, floor)), false, 'verifier error fails closed');
 });

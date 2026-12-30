@@ -32,7 +32,7 @@ fn phase_of(n: u64) -> Phase {
         0 => Phase::Classical,
         1 => Phase::Hybrid,
         2 => Phase::PqRequired,
-        3 => Phase::PqOnly,
+        3 => Phase::Strict,
         other => panic!("bad phase {other}"),
     }
 }
@@ -65,6 +65,7 @@ fn run_file(name: &str) -> usize {
             pq_algorithm: PqAlgorithm::MlDsa65,
             accept_classical_only: false,
             accept_legacy_ed25519: c["accept_legacy_ed25519"].as_bool(), // null -> None
+            pq_only: c["pq_only"].as_bool().unwrap_or(false),
         };
         let got = verify_hybrid(
             &unhex(c["message_hex"].as_str().unwrap()),
@@ -127,7 +128,7 @@ fn sign_verify_round_trip_in_every_phase_and_level() {
             Phase::Classical,
             Phase::Hybrid,
             Phase::PqRequired,
-            Phase::PqOnly,
+            Phase::Strict,
         ] {
             let policy = HybridPolicy {
                 phase,
@@ -190,10 +191,10 @@ fn wire_format_matches_the_other_languages() {
         "compact JSON, unpadded base64url"
     );
     assert!(sig.len() < 5000);
-    let p3 = sign_hybrid(b"m", &kp, Phase::PqOnly).unwrap();
+    let p3 = sign_hybrid(b"m", &kp, Phase::Strict).unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&p3).unwrap()["transitionMode"],
-        "pq_only"
+        "strict"
     );
 }
 
@@ -241,11 +242,30 @@ fn tampering_and_stripping_are_rejected() {
         kp.public(),
         &policy
     ));
-    // Default (phase 3): a corrupt classical half does not matter (the PQ half decides, test plan B6),
-    // but a corrupt or missing PQ half is fatal.
+    // Default (phase 3): BOTH halves are required, so a corrupt Ed25519 half is fatal; only the
+    // explicit `pq_only` opt-in lets the PQ half decide alone. A corrupt or missing PQ half is fatal.
     let strict = HybridPolicy::default();
-    assert!(verify_hybrid(msg, &flip("classicalSignature", &d, 3), kp.public(), &strict));
-    assert!(!verify_hybrid(msg, &flip("postQuantumSignature", &d, 10), kp.public(), &strict));
+    assert!(!verify_hybrid(
+        msg,
+        &flip("classicalSignature", &d, 3),
+        kp.public(),
+        &strict
+    ));
+    assert!(verify_hybrid(
+        msg,
+        &flip("classicalSignature", &d, 3),
+        kp.public(),
+        &HybridPolicy {
+            pq_only: true,
+            ..strict
+        }
+    ));
+    assert!(!verify_hybrid(
+        msg,
+        &flip("postQuantumSignature", &d, 10),
+        kp.public(),
+        &strict
+    ));
     d["postQuantumSignature"] = json!("");
     assert!(
         !verify_hybrid(msg, &d.to_string(), kp.public(), &strict),
@@ -288,7 +308,7 @@ fn legacy_ed25519_follows_the_phase_policy() {
         (Phase::Classical, true),
         (Phase::Hybrid, true),
         (Phase::PqRequired, true),
-        (Phase::PqOnly, false),
+        (Phase::Strict, false),
     ] {
         assert_eq!(
             verify_hybrid(
@@ -308,7 +328,7 @@ fn legacy_ed25519_follows_the_phase_policy() {
     assert!(!verify_hybrid(b"data", &legacy, kp.public(), &off));
     let on = HybridPolicy {
         accept_legacy_ed25519: Some(true),
-        ..HybridPolicy::with_phase(Phase::PqOnly)
+        ..HybridPolicy::with_phase(Phase::Strict)
     };
     assert!(verify_hybrid(b"data", &legacy, kp.public(), &on));
     assert!(!verify_hybrid(
@@ -569,14 +589,14 @@ fn rust_signed_vectors_verify_in_rust_when_present() {
 #[test]
 fn default_policy_is_strict_phase_3() {
     let policy = HybridPolicy::default();
-    assert_eq!(policy.phase, Phase::PqOnly);
+    assert_eq!(policy.phase, Phase::Strict);
     assert_eq!(policy.accept_legacy_ed25519, None);
     let kp = HybridKeyPair::from_seeds(&seed(10), &seed(20), PqAlgorithm::MlDsa65);
     let legacy = hex(&ed25519_dalek::SigningKey::from_bytes(&seed(10))
         .sign(b"data")
         .to_bytes());
     assert!(!verify_hybrid(b"data", &legacy, kp.public(), &policy));
-    let good = sign_hybrid(b"data", &kp, Phase::PqOnly).unwrap();
+    let good = sign_hybrid(b"data", &kp, Phase::Strict).unwrap();
     assert!(verify_hybrid(b"data", &good, kp.public(), &policy));
     // Explicit downgrade is still possible and visible in code (B7/B8).
     assert!(verify_hybrid(
@@ -605,11 +625,42 @@ fn default_policy_matches_phase_3_vectors() {
                 &unhex(c["message_hex"].as_str().unwrap()),
                 c["signature"].as_str().unwrap(),
                 &key,
-                &HybridPolicy::default(),
+                &HybridPolicy {
+                    pq_only: c["pq_only"].as_bool().unwrap_or(false),
+                    ..HybridPolicy::default()
+                },
             );
             assert_eq!(got, c["expected"].as_bool().unwrap(), "{name}: {}", c["id"]);
             n += 1;
         }
     }
     assert!(n >= 8);
+}
+
+/// Phase 3 requires BOTH halves; `pq_only` is an explicit opt-in and never rescues a missing PQ half.
+#[test]
+fn strict_requires_both_halves_and_pq_only_is_opt_in() {
+    let kp = HybridKeyPair::from_seeds(&seed(10), &seed(20), PqAlgorithm::MlDsa65);
+    let wire: Value =
+        serde_json::from_str(&sign_hybrid(b"m", &kp, Phase::Strict).unwrap()).unwrap();
+    let mut no_classical = wire.clone();
+    no_classical["classicalSignature"] = Value::String(String::new());
+    let mut no_pq = wire.clone();
+    no_pq["postQuantumSignature"] = Value::String(String::new());
+    let strict = HybridPolicy::default();
+    let opt_in = HybridPolicy {
+        pq_only: true,
+        ..HybridPolicy::default()
+    };
+    let v = |s: &Value, p: &HybridPolicy| verify_hybrid(b"m", &s.to_string(), kp.public(), p);
+    assert!(v(&wire, &strict));
+    assert!(
+        !v(&no_classical, &strict),
+        "default rejects a missing Ed25519 half"
+    );
+    assert!(v(&no_classical, &opt_in), "explicit pq_only opt-in");
+    assert!(
+        !v(&no_pq, &opt_in),
+        "pq_only never rescues a missing PQ half"
+    );
 }

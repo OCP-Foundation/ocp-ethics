@@ -150,6 +150,38 @@ class TestWiredObjects:
                                       issued_by="did:ocp:eab", signature=PostQuantumSuite.create().sign(b"x"))
         assert pur.update(forged) is False
 
+    def test_pur_protected_rules_need_the_separate_floor_key(self, suite):
+        floor = PostQuantumSuite.create()
+
+        def downgrade(version):
+            return ProhibitedUsePattern(pur_id="pur-006", version=version, category="lethal_automation",
+                                        evl_code=EVLCode.EVL_006, description="d", severity="warn",
+                                        pattern={"type": "lethal_capability_check"}, issued_by="did:ocp:eab")
+
+        # no floor configured: refused, even though the ordinary key signed it
+        pur = suite.pur("did:ocp:eab")
+        pur.load_defaults()
+        e = downgrade(2)
+        e.signature = suite.sign(e.signing_bytes())
+        assert pur.update(e) is False and pur._patterns["pur-006"].severity == "block"
+
+        # floor configured: the ordinary key still cannot change it, the floor key can
+        pur = suite.pur("did:ocp:eab", floor_issuer="did:ocp:floor", floor_key=floor.public_key())
+        pur.load_defaults()
+        e = downgrade(2)
+        e.signature = suite.sign(e.signing_bytes())
+        assert pur.update(e) is False
+        e = downgrade(2)
+        e.issued_by = "did:ocp:floor"
+        e.signature = floor.sign(e.signing_bytes())
+        assert pur.update(e) is True and pur._patterns["pur-006"].severity == "warn"
+
+    def test_pur_floor_key_must_differ_from_the_signing_key(self, suite):
+        with pytest.raises(ValueError):
+            suite.pur("did:ocp:eab", floor_issuer="did:ocp:floor", floor_key=suite.public_key())
+        with pytest.raises(ValueError):
+            suite.pur("did:ocp:eab", floor_issuer="did:ocp:floor")
+
     def test_approval_verifier_plugs_into_evl(self, suite):
         verify = suite.approval_verifier({"op-001": suite.public_key()})
         data = (b'{"approved_at":"2026-01-01T00:00:00Z","approver_id":"op-001",'

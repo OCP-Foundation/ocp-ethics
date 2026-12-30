@@ -27,7 +27,7 @@ export const HYBRID_TYPE = 'OcpHybridSignature2026';
 export const MAX_SIGNATURE_CHARS = 64 * 1024;
 
 export type PQAlgorithm = 'ML-DSA-44' | 'ML-DSA-65' | 'ML-DSA-87';
-/** 0 classical only, 1 both halves, 2 PQ half required, 3 PQ only (legacy Ed25519 rejected). */
+/** 0 classical only, 1 both halves, 2 PQ half required, 3 strict: both halves (legacy Ed25519 rejected; `pqOnly` opts into ML-DSA alone). */
 export type MigrationPhase = 0 | 1 | 2 | 3;
 
 /** Strict default for verification. Browser identity SIGNING is unchanged (classical, non-extractable keys). */
@@ -44,7 +44,7 @@ export interface HybridPublicKey {
 }
 
 export interface HybridPolicy {
-  /** Default 3 (strict: PQ half required, legacy Ed25519-only rejected). Lowering it is an explicit downgrade. */
+  /** Default 3 (strict: BOTH halves required, legacy Ed25519-only rejected). Lowering it is an explicit downgrade. */
   phase?: MigrationPhase;
   /** ML-DSA parameter set the verifier expects. Default ML-DSA-65. */
   pqAlgorithm?: PQAlgorithm;
@@ -52,6 +52,8 @@ export interface HybridPolicy {
   acceptClassicalOnly?: boolean;
   /** Accept legacy bare-hex Ed25519 signatures. Default: only while phase < 3, so never by default. */
   acceptLegacyEd25519?: boolean | null;
+  /** Phase 3 only, explicit opt-in: ML-DSA alone is enough, the Ed25519 half is not checked. Default false. */
+  pqOnly?: boolean;
 }
 
 export interface DecodedHybrid {
@@ -155,7 +157,7 @@ export function verifyHybrid(
       && pqVerify(alg, key.postQuantum, message, hybrid.postQuantumSignature);
     const cOk = hybrid.classicalSignature.length > 0 && edVerify(key.classical, message, hybrid.classicalSignature);
 
-    if (phase >= 3) return pqOk;
+    if (phase >= 3) return pqOk && (cOk || policy.pqOnly === true);
     if (phase === 2) {
       return pqOk || (policy.acceptClassicalOnly === true && cOk && hybrid.postQuantumSignature.length === 0);
     }

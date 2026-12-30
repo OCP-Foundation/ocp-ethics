@@ -253,13 +253,13 @@ async def test_warn_severity_pattern_does_not_reject(keys):
     pur.load_defaults()
     from ocp.ethics.pur import ProhibitedUsePattern
     pur.update(ProhibitedUsePattern(
-        pur_id="pur-006", version=2, category="lethal_automation", evl_code=EVLCode.EVL_006,
+        pur_id="pur-900", version=1, category="advisory", evl_code=EVLCode.EVL_006,
         description="advisory", severity="warn",
-        pattern={"type": "lethal_capability_check", "capabilities": ["cap:custom:*:lethal_force"]}))
+        pattern={"type": "lethal_capability_check", "capabilities": ["cap:custom:*:advisory_only"]}))
     evl, _ = build(keys, pur=pur)
-    msg = make_message(payload={"capabilities": ["cap:custom:mil:lethal_force"]})
+    msg = make_message(payload={"capabilities": ["cap:custom:mil:advisory_only"]})
     r = await evl.validate(msg)
-    assert r.status == "PASS" and any("pur-006" in w for w in r.warnings)
+    assert r.status == "PASS" and any("pur-900" in w for w in r.warnings)
 
 
 # ------------------------------------------------------- autonomy gate

@@ -9,7 +9,8 @@ Migration phases:
   1: Hybrid (BOTH classical and PQ signatures must verify)
   2: Prefer PQ (PQ required unless policy accept_classical_only=True, in which
      case a classical-only signature -- with NO PQ signature present -- is accepted)
-  3: PQ only (classical rejected)
+  3: Strict (BOTH signatures must verify; legacy classical-only rejected; pq_only=True is an
+     explicit opt-in that accepts the PQ half alone)
 
 SECURITY NOTE: this module ships NO real post-quantum implementation. A real
 PQCryptoProvider (liboqs / pqcrypto) must be supplied explicitly. The classical
@@ -157,7 +158,10 @@ def _parse_ts(value: str) -> datetime:
 
 @dataclass
 class PQMigrationConfig:
-    phase: int = 3  # strict by default: a valid ML-DSA signature is required; legacy Ed25519-only is rejected
+    # Strict by default (phase 3): BOTH the Ed25519 and the ML-DSA half must verify, and legacy Ed25519-only
+    # signatures are rejected. A hybrid signature is only as strong as the weaker half if either may be skipped,
+    # and no ML-DSA implementation in use has been independently audited, so requiring both is the safe default.
+    phase: int = 3
     signing_algorithm: PQAlgorithm = PQAlgorithm.ML_DSA_65
     fallback_signing: PQAlgorithm = PQAlgorithm.SLH_DSA_128F
     classical_signing: ClassicalAlgorithm = ClassicalAlgorithm.ED25519
@@ -165,6 +169,9 @@ class PQMigrationConfig:
     classical_kem: ClassicalAlgorithm = ClassicalAlgorithm.X25519
     security_level: SecurityLevel = SecurityLevel.LEVEL_3
     accept_classical_only: bool = False  # phase 2 only; secure default
+    # Explicit opt-in, phase 3 only: accept a signature whose ML-DSA half verifies even if the Ed25519 half is
+    # missing or invalid. With this on, a break of ML-DSA alone lets forgeries verify. Default False.
+    pq_only: bool = False
     require_pq_after: str = ""
     def __post_init__(self):
         if self.phase not in (0, 1, 2, 3):
@@ -172,6 +179,9 @@ class PQMigrationConfig:
         if self.phase < 3:
             _log.warning("post-quantum migration phase %d selected explicitly: legacy/forged classical "
                          "signatures are NOT fully rejected (strict default is phase 3)", self.phase)
+        if self.pq_only:
+            _log.warning("pq_only=True: the Ed25519 half is NOT checked; a break of ML-DSA alone would let "
+                         "forged signatures verify (strict default requires both halves)")
     def effective_phase(self):
         if self.require_pq_after:
             try:
@@ -431,7 +441,7 @@ class HybridSigner:
         pq_sig = self.provider.sign(keypair.pq_private_key, message, self.config.signing_algorithm)
         return HybridSignature(keypair.classical_algorithm.value, keypair.pq_algorithm.value,
             c_sig, pq_sig, datetime.now(timezone.utc).isoformat(),
-            "hybrid" if self.config.effective_phase() < 3 else "pq_only")
+            "hybrid" if self.config.effective_phase() < 3 else "strict")
     def verify(self, keypair, message, signature):
         """Verify using PUBLIC key material only. Returns (ok, reason)."""
         phase = self.config.effective_phase()
@@ -449,7 +459,12 @@ class HybridSigner:
         c_ok = bool(signature.classical_signature) and ed25519_verify(
             keypair.classical_public_key, message, signature.classical_signature)
         if phase >= 3:
-            return (True, "PQ verified (Phase 3)") if pq_ok else (False, "PQ invalid/missing (Phase 3: PQ required)")
+            if pq_ok and c_ok:
+                return True, "Verified: PQ+classical (Phase 3: strict)"
+            if pq_ok and self.config.pq_only:
+                return True, "PQ verified (Phase 3, pq_only opt-in: Ed25519 half not required)"
+            missing = [n for n, ok in (("PQ", pq_ok), ("classical", c_ok)) if not ok]
+            return False, f"Phase 3 requires both signatures; failed: {', '.join(missing)}"
         if phase == 2:
             if pq_ok:
                 return True, "PQ verified (Phase 2)"

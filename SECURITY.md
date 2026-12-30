@@ -44,11 +44,19 @@ legacy Ed25519-only signatures are REJECTED unless the deployer opts in
 (`accept_legacy_ed25519=True` or a lower phase, both logged as warnings). `EAL` refuses to run
 without a signer. In phases 1 and 2 a verifier still accepts legacy Ed25519-only signatures, so
 an attacker who can forge Ed25519 could present a forgery in legacy form; protection against
-"harvest now, forge later" holds only at phase 3. TypeScript (Node >= 24,
+"harvest now, forge later" holds only at phase 3, which requires BOTH signature halves to verify
+(an explicit `pq_only` opt-in accepts ML-DSA alone, and then a break of ML-DSA alone lets forgeries verify). TypeScript (Node >= 24,
 `@ocp/ethics/post-quantum`: `createHybridEAL`, `createHybridConsentManager`), Rust (`pq`
 feature, opt-in) and Go (1.27+, `ocp/pq`, `DefaultPolicy()`) default to phase 3 when you use
 their post-quantum APIs; the plain classes in the TypeScript main package, Rust and Go core
 still accept any signer you supply, and the zero Go `Policy{}` is phase 1 for compatibility.
+The Prohibited Use Registry protects its three lethal-automation, child-exploitation and
+social-scoring rules (`pur-006`, `pur-009`, `pur-010`): a validly signed ordinary update cannot
+weaken, replace or remove them; changes verify only under a separate floor key
+(`protected_verifier` / `protectedVerifier` / `with_protected_verifier` / `SetProtectedVerifier`)
+and are refused when none is configured, even in test mode. Keep the floor key apart from the
+day-to-day PUR signing key. This is a floor, not a guarantee: whoever holds the floor key can still
+change those rules, and the other seven default rules are not covered.
 The browser SDK keeps signing with classical non-extractable WebCrypto keys by design and
 offers only hybrid VERIFICATION (default phase 3), built on `@noble/post-quantum` (not
 independently audited). Only Python has a key-rotation registry. Transport security (TLS) is

@@ -25,6 +25,7 @@ type vectorCase struct {
 	MessageHex  string `json:"message_hex"`
 	Signature   string `json:"signature"`
 	Legacy      *bool  `json:"accept_legacy_ed25519"`
+	PQOnly      bool   `json:"pq_only"`
 	Expected    bool   `json:"expected"`
 }
 
@@ -83,7 +84,7 @@ func policyFor(t testing.TB, c vectorCase) Policy {
 	if !ok {
 		t.Fatalf("bad phase %d", c.Phase)
 	}
-	return Policy{Phase: ph, AcceptLegacyEd25519: c.Legacy}
+	return Policy{Phase: ph, AcceptLegacyEd25519: c.Legacy, PQOnly: c.PQOnly}
 }
 
 func runVectorFile(t *testing.T, name string, minCases int) {
@@ -155,7 +156,7 @@ func TestRoundTripEveryPhaseAndLevel(t *testing.T) {
 		if !ok || len(d.PostQuantumSignature) != alg.SignatureSize() || len(d.ClassicalSignature) != 64 {
 			t.Fatalf("%s: unexpected decoded sizes", alg)
 		}
-		for _, ph := range []Phase{PhaseClassical, PhaseHybrid, PhasePQRequired, PhasePQOnly} {
+		for _, ph := range []Phase{PhaseClassical, PhaseHybrid, PhasePQRequired, PhaseStrict} {
 			if !Verify(msg, sig, pub, Policy{Phase: ph, Algorithm: alg}) {
 				t.Errorf("%s phase %d rejected a valid signature", alg, ph.SpecPhase())
 			}
@@ -186,7 +187,7 @@ func TestZeroValuePolicyIsHybridNotClassical(t *testing.T) {
 	if Verify([]byte("m"), stripped, k.Public(), Policy{Phase: PhaseClassical}) != true {
 		t.Fatal("explicit classical policy should accept the Ed25519 half")
 	}
-	for in, want := range map[int]Phase{0: PhaseClassical, 1: PhaseHybrid, 2: PhasePQRequired, 3: PhasePQOnly} {
+	for in, want := range map[int]Phase{0: PhaseClassical, 1: PhaseHybrid, 2: PhasePQRequired, 3: PhaseStrict} {
 		got, ok := FromSpecPhase(in)
 		if !ok || got != want || got.SpecPhase() != in {
 			t.Errorf("FromSpecPhase(%d) = %v,%v", in, got, ok)
@@ -247,9 +248,9 @@ func TestWireFormatMatchesOtherLanguages(t *testing.T) {
 	if strings.ContainsAny(sig, "= \n") || len(sig) > 5000 || !strings.HasPrefix(sig, "{") || !strings.HasSuffix(sig, "}") {
 		t.Fatalf("not compact unpadded JSON: %.120s", sig)
 	}
-	p3, _ := Sign([]byte("m"), k, PhasePQOnly)
-	if !strings.Contains(p3, `"transitionMode":"pq_only"`) {
-		t.Fatal("phase 3 must label pq_only")
+	p3, _ := Sign([]byte("m"), k, PhaseStrict)
+	if !strings.Contains(p3, `"transitionMode":"strict"`) {
+		t.Fatal("phase 3 must label strict")
 	}
 }
 
@@ -276,7 +277,7 @@ func TestTamperingStrippingAndWrongKeys(t *testing.T) {
 	}
 	stripped := rebuild(t, sig, map[string]interface{}{"postQuantumSignature": ""})
 	if Verify(msg, stripped, pub, Policy{Phase: PhaseHybrid}) || Verify(msg, stripped, pub, Policy{Phase: PhasePQRequired}) ||
-		Verify(msg, stripped, pub, Policy{Phase: PhasePQOnly}) {
+		Verify(msg, stripped, pub, Policy{Phase: PhaseStrict}) {
 		t.Error("accepted a signature with its PQ half stripped")
 	}
 	if !Verify(msg, stripped, pub, Policy{Phase: PhasePQRequired, AcceptClassicalOnly: true}) {
@@ -287,8 +288,14 @@ func TestTamperingStrippingAndWrongKeys(t *testing.T) {
 		t.Error("a present-but-corrupt PQ half must never fall back to classical-only")
 	}
 	noClassical := rebuild(t, sig, map[string]interface{}{"classicalSignature": ""})
-	if !Verify(msg, noClassical, pub, Policy{Phase: PhasePQOnly}) {
-		t.Error("phase 3 needs only the PQ half")
+	if Verify(msg, noClassical, pub, Policy{Phase: PhaseStrict}) {
+		t.Error("phase 3 requires both halves")
+	}
+	if !Verify(msg, noClassical, pub, Policy{Phase: PhaseStrict, PQOnly: true}) {
+		t.Error("explicit PQOnly opt-in should accept a valid PQ half alone")
+	}
+	if Verify(msg, stripped, pub, Policy{Phase: PhaseStrict, PQOnly: true}) {
+		t.Error("PQOnly must never rescue a missing PQ half")
 	}
 	if Verify(msg, noClassical, pub, Policy{Phase: PhaseHybrid}) {
 		t.Error("phase 1 needs both halves")
@@ -301,7 +308,7 @@ func TestLegacyEd25519FollowsThePhasePolicy(t *testing.T) {
 	if !IsLegacy(legacy) || IsLegacy(legacy[:126]) || IsLegacy(strings.Repeat("zz", 64)) {
 		t.Fatal("IsLegacy misclassifies")
 	}
-	for ph, want := range map[Phase]bool{PhaseClassical: true, PhaseHybrid: true, PhasePQRequired: true, PhasePQOnly: false} {
+	for ph, want := range map[Phase]bool{PhaseClassical: true, PhaseHybrid: true, PhasePQRequired: true, PhaseStrict: false} {
 		if got := Verify([]byte("data"), legacy, k.Public(), Policy{Phase: ph}); got != want {
 			t.Errorf("phase %d: got %v want %v", ph.SpecPhase(), got, want)
 		}
@@ -310,7 +317,7 @@ func TestLegacyEd25519FollowsThePhasePolicy(t *testing.T) {
 	if Verify([]byte("data"), legacy, k.Public(), Policy{AcceptLegacyEd25519: &no}) {
 		t.Error("legacy forced off was accepted")
 	}
-	if !Verify([]byte("data"), legacy, k.Public(), Policy{Phase: PhasePQOnly, AcceptLegacyEd25519: &yes}) {
+	if !Verify([]byte("data"), legacy, k.Public(), Policy{Phase: PhaseStrict, AcceptLegacyEd25519: &yes}) {
 		t.Error("legacy forced on was rejected")
 	}
 	if Verify([]byte("other"), legacy, k.Public(), Policy{}) {
@@ -548,8 +555,8 @@ func TestGoSignedVectorsWhenPresent(t *testing.T) {
 
 // Test plan A9/A10/B1: DefaultPolicy is strict; the zero Policy keeps its historical value.
 func TestDefaultPolicyIsStrictAndZeroValueUnchanged(t *testing.T) {
-	if DefaultPolicy().Phase != PhasePQOnly || DefaultPolicy().Phase.SpecPhase() != 3 {
-		t.Fatalf("DefaultPolicy = %+v, want PQ-only", DefaultPolicy())
+	if DefaultPolicy().Phase != PhaseStrict || DefaultPolicy().Phase.SpecPhase() != 3 {
+		t.Fatalf("DefaultPolicy = %+v, want strict", DefaultPolicy())
 	}
 	if (Policy{}).Phase != PhaseHybrid || PhaseHybrid.SpecPhase() != 1 {
 		t.Fatal("zero Policy must stay PhaseHybrid so enum values never shift")
@@ -559,7 +566,7 @@ func TestDefaultPolicyIsStrictAndZeroValueUnchanged(t *testing.T) {
 	if Verify([]byte("data"), legacy, k.Public(), DefaultPolicy()) {
 		t.Error("legacy Ed25519-only accepted by DefaultPolicy")
 	}
-	good, err := Sign([]byte("data"), k, PhasePQOnly)
+	good, err := Sign([]byte("data"), k, PhaseStrict)
 	if err != nil || !Verify([]byte("data"), good, k.Public(), DefaultPolicy()) {
 		t.Errorf("hybrid signature rejected by DefaultPolicy: %v", err)
 	}
@@ -575,7 +582,7 @@ func TestDefaultPolicyMatchesPhase3Vectors(t *testing.T) {
 			if c.Phase != 3 || c.Legacy != nil {
 				continue
 			}
-			if got := Verify(unhex(t, c.MessageHex), c.Signature, key, DefaultPolicy()); got != c.Expected {
+			if got := Verify(unhex(t, c.MessageHex), c.Signature, key, func() Policy { p := DefaultPolicy(); p.PQOnly = c.PQOnly; return p }()); got != c.Expected {
 				t.Errorf("%s: %s: got %v, want %v", name, c.ID, got, c.Expected)
 			}
 			n++

@@ -185,7 +185,7 @@ print(suite.describe())                                   # scheme, phase, sizes
 print(*suite.warnings(), sep="\n")                        # what is NOT yet protected
 ```
 
-The suite also wires `suite.pur(issuer)`, `suite.approval_verifier({...})` and `suite.verifiable_evl()`. For finer control use
+The suite also wires `suite.pur(issuer, floor_issuer=..., floor_key=...)` (the three rules `pur-006`, `pur-009`, `pur-010` can be changed only with the separate floor key; without one they cannot be updated at all), `suite.approval_verifier({...})` and `suite.verifiable_evl()`. For finer control use
 `HybridSigner`, `hybrid_signer` / `hybrid_verifier` and `CryptographyPQProvider` directly.
 
 The hybrid signature string is compact JSON with strict unpadded base64url fields (about 4.7 KB for ML-DSA-65, versus 128 hex characters for
@@ -197,7 +197,7 @@ legacy Ed25519). A signed EAL entry grows from about 0.6 KB to about 5 KB.
 |-------|---------|--------------------------------|
 | 1 | hybrid with both halves valid | accepted (explicit opt-in) |
 | 2 | hybrid with a valid ML-DSA half | accepted (explicit opt-in) |
-| 3 (default) | hybrid with a valid ML-DSA half | **rejected** |
+| 3 (default) | hybrid with BOTH halves valid (`pq_only` is an explicit opt-in that accepts ML-DSA alone) | **rejected** |
 
 Below phase 3 an attacker who can forge Ed25519 can still present a legacy-form signature, so protection against forged classical signatures exists only at phase 3, the default. Lowering the phase is a visible downgrade and logs a warning.
 Step-by-step guidance, readiness criteria and rollback: [specs/PQ-MIGRATION.md](specs/PQ-MIGRATION.md).

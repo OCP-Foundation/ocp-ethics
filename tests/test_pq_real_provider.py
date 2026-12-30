@@ -156,7 +156,7 @@ class TestHybridWithRealProvider:
         s = _signer(3)
         kp = s.generate_keypair()
         sig = s.sign(kp, b"m")
-        assert sig.transition_mode == "pq_only"
+        assert sig.transition_mode == "strict"
         assert s.verify(kp.public_only(), b"m", sig)[0]
         classical_only = HybridSignature(sig.classical_algorithm, sig.pq_algorithm,
                                          sig.classical_signature, b"")

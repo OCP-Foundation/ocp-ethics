@@ -42,7 +42,7 @@ export interface HybridPublicKey {
 }
 
 export interface HybridPolicy {
-  /** Migration phase: 0 classical, 1 both required, 2 PQ required, 3 PQ only. Default 3 (strict). */
+  /** Migration phase: 0 classical, 1 both required, 2 PQ required, 3 strict (BOTH halves required, legacy rejected). Default 3. */
   phase?: MigrationPhase;
   /** ML-DSA parameter set the verifier expects. Default ML-DSA-65. */
   pqAlgorithm?: PQAlgorithm;
@@ -50,6 +50,11 @@ export interface HybridPolicy {
   acceptClassicalOnly?: boolean;
   /** Accept legacy bare-hex Ed25519 signatures. Default: only while phase < 3, so never by default. */
   acceptLegacyEd25519?: boolean | null;
+  /**
+   * Phase 3 only, explicit opt-in: the ML-DSA half alone is enough and the Ed25519 half is not checked.
+   * Default false. With it on, a break of ML-DSA alone lets forged signatures verify.
+   */
+  pqOnly?: boolean;
 }
 
 /** True if this Node/OpenSSL build can verify ML-DSA signatures. */
@@ -157,7 +162,7 @@ export function verifyHybrid(
     const cOk = hybrid.classicalSignature.length > 0
       && edVerify(key.classical, message, hybrid.classicalSignature);
 
-    if (phase >= 3) return pqOk;
+    if (phase >= 3) return pqOk && (cOk || policy.pqOnly === true);
     if (phase === 2) {
       if (pqOk) return true;
       return policy.acceptClassicalOnly === true && cOk && hybrid.postQuantumSignature.length === 0;
@@ -226,7 +231,7 @@ export function generateHybridKeyPair(pqAlgorithm: PQAlgorithm = 'ML-DSA-65'): H
 }
 
 export interface SignOptions {
-  /** Migration phase recorded in `transitionMode` ("pq_only" for phase >= 3). Default 3. */
+  /** Migration phase recorded in `transitionMode` ("strict" for phase >= 3). Default 3. */
   phase?: MigrationPhase;
   /** Override the signing timestamp (ISO-8601); default now. */
   signedAt?: string;
@@ -246,7 +251,7 @@ export function signHybrid(message: Uint8Array, key: HybridKeyPair, opts: SignOp
     postQuantumAlgorithm: key.pqAlgorithm,
     postQuantumSignature: postQuantum.toString('base64url'),
     signedAt: opts.signedAt ?? new Date().toISOString(),
-    transitionMode: (opts.phase ?? DEFAULT_PHASE) >= 3 ? 'pq_only' : 'hybrid',
+    transitionMode: (opts.phase ?? DEFAULT_PHASE) >= 3 ? 'strict' : 'hybrid',
     type: HYBRID_TYPE,
   });
 }
@@ -265,6 +270,9 @@ function requireKey(what: string, key: unknown): void {
 function warnIfLowered(what: string, policy: HybridPolicy): void {
   if ((policy.phase ?? DEFAULT_PHASE) < 3) {
     console.warn(`${what}: migration phase ${policy.phase} selected explicitly; legacy or forged classical signatures are not fully rejected (strict default is phase 3)`);
+  }
+  if (policy.pqOnly) {
+    console.warn(`${what}: pqOnly=true: the Ed25519 half is NOT checked; a break of ML-DSA alone would let forged signatures verify`);
   }
   if (policy.acceptLegacyEd25519) {
     console.warn(`${what}: accepting legacy Ed25519-only signatures (acceptLegacyEd25519=true)`);

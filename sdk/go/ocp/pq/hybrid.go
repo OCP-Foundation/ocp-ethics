@@ -81,7 +81,7 @@ func (a Algorithm) SignatureSize() int {
 //
 // The zero value is PhaseHybrid, the safe default, so an unset Policy never silently downgrades to
 // classical-only. The numeric specification phases (0..3, see specs/CANONICAL.md) map as:
-// PhaseClassical=0, PhaseHybrid=1, PhasePQRequired=2, PhasePQOnly=3 (see SpecPhase / FromSpecPhase).
+// PhaseClassical=0, PhaseHybrid=1, PhasePQRequired=2, PhaseStrict=3 (see SpecPhase / FromSpecPhase).
 type Phase int
 
 const (
@@ -89,8 +89,9 @@ const (
 	PhaseHybrid Phase = iota
 	// PhasePQRequired (spec phase 2): the ML-DSA half must verify.
 	PhasePQRequired
-	// PhasePQOnly (spec phase 3): the ML-DSA half must verify and legacy Ed25519-only signatures are rejected.
-	PhasePQOnly
+	// PhaseStrict (spec phase 3): BOTH halves must verify and legacy Ed25519-only signatures are rejected.
+	// ML-DSA alone is accepted only with the explicit Policy.PQOnly opt-in.
+	PhaseStrict
 	// PhaseClassical (spec phase 0): the Ed25519 half only. Never the default; choose it explicitly.
 	PhaseClassical
 )
@@ -104,7 +105,7 @@ func (p Phase) SpecPhase() int {
 		return 1
 	case PhasePQRequired:
 		return 2
-	case PhasePQOnly:
+	case PhaseStrict:
 		return 3
 	}
 	return -1
@@ -120,7 +121,7 @@ func FromSpecPhase(n int) (Phase, bool) {
 	case 2:
 		return PhasePQRequired, true
 	case 3:
-		return PhasePQOnly, true
+		return PhaseStrict, true
 	}
 	return 0, false
 }
@@ -133,15 +134,18 @@ type Policy struct {
 	// AcceptClassicalOnly (phase 2 only) accepts a classical-only signature that carries NO PQ signature.
 	AcceptClassicalOnly bool
 	// AcceptLegacyEd25519 forces legacy bare-hex Ed25519 acceptance on or off; nil means "only while the
-	// phase is below PQ-only".
+	// phase is below strict".
 	AcceptLegacyEd25519 *bool
+	// PQOnly (phase 3 only) is an explicit opt-in: the ML-DSA half alone is enough and the Ed25519 half is
+	// not checked. Default false. With it on, a break of ML-DSA alone lets forged signatures verify.
+	PQOnly bool
 }
 
-// DefaultPolicy is the strict policy to use unless you have a reason not to: phase 3 (PhasePQOnly),
+// DefaultPolicy is the strict policy to use unless you have a reason not to: phase 3 (PhaseStrict),
 // ML-DSA-65, legacy Ed25519-only signatures rejected. The zero Policy{} is still PhaseHybrid so the
 // numeric values of the Phase constants never shift; call DefaultPolicy() explicitly instead of
 // relying on the zero value. Choosing a lower phase is an explicit downgrade.
-func DefaultPolicy() Policy { return Policy{Phase: PhasePQOnly} }
+func DefaultPolicy() Policy { return Policy{Phase: PhaseStrict} }
 
 func (p Policy) algorithm() Algorithm {
 	if p.Algorithm == "" {
@@ -389,7 +393,7 @@ func Verify(message []byte, signature string, key PublicKey, policy Policy) (ok 
 	alg := policy.algorithm()
 	d, isHybrid := Decode(signature)
 	if !isHybrid {
-		allow := policy.Phase != PhasePQOnly
+		allow := policy.Phase != PhaseStrict
 		if policy.AcceptLegacyEd25519 != nil {
 			allow = *policy.AcceptLegacyEd25519
 		}
@@ -405,8 +409,8 @@ func Verify(message []byte, signature string, key PublicKey, policy Policy) (ok 
 	pqOK := len(d.PostQuantumSignature) > 0 && VerifyMLDSA(alg, key.PostQuantum, message, nil, d.PostQuantumSignature)
 	cOK := len(d.ClassicalSignature) > 0 && edVerify(key.Classical, message, d.ClassicalSignature)
 	switch policy.Phase {
-	case PhasePQOnly:
-		return pqOK
+	case PhaseStrict:
+		return pqOK && (cOK || policy.PQOnly)
 	case PhasePQRequired:
 		return pqOK || (policy.AcceptClassicalOnly && cOK && len(d.PostQuantumSignature) == 0)
 	case PhaseHybrid:
@@ -433,8 +437,8 @@ func Sign(message []byte, key *KeyPair, phase Phase) (string, error) {
 		return "", fmt.Errorf("pq: ML-DSA signing failed: %w", err)
 	}
 	mode := "hybrid"
-	if phase == PhasePQOnly {
-		mode = "pq_only"
+	if phase == PhaseStrict {
+		mode = "strict"
 	}
 	// encoding/json writes map keys in sorted order, matching Python's sort_keys=True.
 	out, err := json.Marshal(map[string]string{

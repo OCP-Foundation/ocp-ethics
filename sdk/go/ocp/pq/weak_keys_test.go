@@ -128,7 +128,10 @@ func TestHybridVerificationRefusesAWeakClassicalKey(t *testing.T) {
 	if Verify([]byte("m"), sig, weak, Policy{Phase: PhaseHybrid}) {
 		t.Error("phase 1 accepted a weak classical key")
 	}
-	if !Verify([]byte("m"), sig, weak, Policy{Phase: PhasePQOnly}) {
-		t.Error("phase 3 does not use the classical half, so the PQ half alone should verify")
+	if Verify([]byte("m"), sig, weak, Policy{Phase: PhaseStrict}) {
+		t.Error("phase 3 requires both halves, so a weak classical key must be refused")
+	}
+	if !Verify([]byte("m"), sig, weak, Policy{Phase: PhaseStrict, PQOnly: true}) {
+		t.Error("explicit PQOnly opt-in does not use the classical half, so the PQ half alone should verify")
 	}
 }

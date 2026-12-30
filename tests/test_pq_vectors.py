@@ -50,7 +50,7 @@ def test_vector_file_shape(name):
 @pytest.mark.parametrize("name,c", CASES, ids=lambda x: x if isinstance(x, str) else x["id"])
 def test_python_reference_matches_vector(name, c):
     v = _load(name)
-    signer = HybridSigner(PQMigrationConfig(phase=c["phase"]), CryptographyPQProvider())
+    signer = HybridSigner(PQMigrationConfig(phase=c["phase"], pq_only=c.get("pq_only", False)), CryptographyPQProvider())
     verify = hybrid_verifier(signer, _public(v), accept_legacy_ed25519=c["accept_legacy_ed25519"])
     assert verify(bytes.fromhex(c["message_hex"]), c["signature"]) is c["expected"], c["description"]
 
@@ -122,5 +122,5 @@ def test_default_policy_vectors_exist():
 def test_default_policy_matches_phase_3_vectors(name, c):
     """Test plan B9/D1: the DEFAULT policy (no phase given) gives the phase-3 verdict."""
     v = _load(name)
-    verify = hybrid_verifier(HybridSigner(PQMigrationConfig(), CryptographyPQProvider()), _public(v))
+    verify = hybrid_verifier(HybridSigner(PQMigrationConfig(pq_only=c.get("pq_only", False)), CryptographyPQProvider()), _public(v))
     assert verify(bytes.fromhex(c["message_hex"]), c["signature"]) is c["expected"], c["description"]

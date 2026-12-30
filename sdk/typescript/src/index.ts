@@ -11,7 +11,7 @@ export {
   canonicalJson, canonicalHash, computeEntryHash, entrySigningBytes, normalizeEntry,
 } from './eal';
 export type { EALEntry, EALAnchor, EALStorage, EALOptions, Signer, SignatureVerifier } from './eal';
-export { PUR, PATTERN_TYPES, purSigningBytes } from './pur';
+export { PUR, PATTERN_TYPES, PROTECTED_PUR_IDS, purSigningBytes } from './pur';
 export type { PUREntry, PURMatch, PURVerifier, PUROptions, ProhibitedUsePattern, ConsentValidator } from './pur';
 export {
   ConsentManager, tokenToWire, tokenFromWire, consentSigningBytes, consentContentHash, tokenCoversDomain,

@@ -67,9 +67,9 @@ def main():
     legacy = ed25519_sign(a.classical_private_key, MESSAGE).hex()
     other_key_sig = encode_signature(signer.sign(b, MESSAGE))
 
-    def case(cid, desc, signature, expected, phase, message=MESSAGE, legacy_opt=None):
+    def case(cid, desc, signature, expected, phase, message=MESSAGE, legacy_opt=None, pq_only=False):
         return {"id": cid, "description": desc, "phase": phase, "message_hex": message.hex(),
-                "signature": signature, "accept_legacy_ed25519": legacy_opt, "expected": expected}
+                "signature": signature, "accept_legacy_ed25519": legacy_opt, "pq_only": pq_only, "expected": expected}
 
     cases = [
         case("valid-p1", "valid hybrid signature, phase 1", good_str, True, 1),
@@ -86,8 +86,16 @@ def main():
              variant(classicalSignature=flip(d["classicalSignature"], 3)), False, 1),
         case("classical-stripped-p1", "Ed25519 half removed, phase 1 needs both",
              variant(classicalSignature=""), False, 1),
-        case("classical-stripped-p3", "Ed25519 half removed, phase 3 only needs PQ",
-             variant(classicalSignature=""), True, 3),
+        case("classical-stripped-p3", "Ed25519 half removed, phase 3 requires both halves",
+             variant(classicalSignature=""), False, 3),
+        case("classical-stripped-p3-pq-only", "Ed25519 half removed, phase 3 with the explicit pq_only opt-in",
+             variant(classicalSignature=""), True, 3, pq_only=True),
+        case("classical-bitflip-p3", "one bit flipped in the Ed25519 signature, phase 3 requires both halves",
+             variant(classicalSignature=flip(d["classicalSignature"], 3)), False, 3),
+        case("classical-bitflip-p3-pq-only", "Ed25519 half corrupted, phase 3 with the explicit pq_only opt-in",
+             variant(classicalSignature=flip(d["classicalSignature"], 3)), True, 3, pq_only=True),
+        case("pq-stripped-p3-pq-only", "PQ half removed, pq_only does not rescue it",
+             variant(postQuantumSignature=""), False, 3, pq_only=True),
         case("legacy-p1", "legacy bare-hex Ed25519 signature, phase 1", legacy, True, 1),
         case("legacy-p2", "legacy bare-hex Ed25519 signature, phase 2", legacy, True, 2),
         case("legacy-p3", "legacy bare-hex Ed25519 signature, phase 3 rejects", legacy, False, 3),
@@ -112,15 +120,19 @@ def main():
              "Ed25519 field with non-zero unused trailing bits: a lenient decoder reads the same bytes",
              variant(classicalSignature=noncanon_c), False, 1),
         case("null-signature-member-p3",
-             "classicalSignature is JSON null; the PQ half is valid and phase 3 does not need the classical half",
+             "classicalSignature is JSON null; the PQ half is valid and phase 3 requires the classical half",
              variant(classicalSignature=None), False, 3),
         case("number-signature-member-p3", "classicalSignature is a JSON number, PQ half valid, phase 3",
              variant(classicalSignature=7), False, 3),
         case("number-signature-member", "postQuantumSignature is a JSON number",
              variant(postQuantumSignature=5), False, 1),
-        case("absent-classical-member-p3", "classicalSignature member absent entirely, phase 3 needs only PQ",
+        case("absent-classical-member-p3", "classicalSignature member absent entirely, phase 3 requires both halves",
              json.dumps({k: v for k, v in d.items() if k != "classicalSignature"},
-                        separators=(",", ":"), sort_keys=True), True, 3),
+                        separators=(",", ":"), sort_keys=True), False, 3),
+        case("absent-classical-member-p3-pq-only",
+             "classicalSignature member absent, phase 3 with the explicit pq_only opt-in",
+             json.dumps({k: v for k, v in d.items() if k != "classicalSignature"},
+                        separators=(",", ":"), sort_keys=True), True, 3, pq_only=True),
         case("absent-classical-member-p1", "classicalSignature member absent, phase 1 needs both",
              json.dumps({k: v for k, v in d.items() if k != "classicalSignature"},
                         separators=(",", ":"), sort_keys=True), False, 1),

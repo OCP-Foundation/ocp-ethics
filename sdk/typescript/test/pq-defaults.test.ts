@@ -54,7 +54,7 @@ test('hybrid EAL entries are hybrid-signed and the chain verifies (A7)', { skip 
   const eal = createHybridEAL('node-1', kp);
   const e = await eal.log('m1', 'knowledge_share', 'a', 'b', 'PASS');
   assert.ok(e.signature!.startsWith('{'));
-  assert.equal(JSON.parse(e.signature!).transitionMode, 'pq_only');
+  assert.equal(JSON.parse(e.signature!).transitionMode, 'strict');
   assert.equal(await eal.verifyChain(), true);
 });
 

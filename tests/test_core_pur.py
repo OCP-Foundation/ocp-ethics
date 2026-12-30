@@ -339,11 +339,12 @@ def test_unknown_ptype_and_bad_severity_refused():
 async def test_warn_severity_is_reported_with_severity():
     p = PUR(insecure_allow_unsigned=True)
     p.load_defaults()
-    w = entry(2, pur_id="pur-006", severity="warn", ptype="lethal_capability_check")
-    w.pattern = {"type": "lethal_capability_check", "capabilities": ["cap:custom:*:lethal_force"]}
+    # pur-006 is a protected rule (see test_protected_rules_*), so the advisory rule uses its own id
+    w = entry(1, pur_id="pur-900", severity="warn", ptype="lethal_capability_check")
+    w.pattern = {"type": "lethal_capability_check", "capabilities": ["cap:custom:*:advisory_only"]}
     assert p.update(w)
-    ms = await p.scan(caps_msg("cap:custom:mil:lethal_force"))
-    assert [m.severity for m in ms if m.pur_id == "pur-006"] == ["warn"]
+    ms = await p.scan(caps_msg("cap:custom:mil:advisory_only"))
+    assert [m.severity for m in ms if m.pur_id == "pur-900"] == ["warn"]
 
 
 # ----------------------------------------- numeric pattern fields
@@ -393,3 +394,87 @@ async def test_parallel_aligned_tasks_message_type_fails_closed(mt, expected):
     await p.scan(msg("did:a"))
     hits = [m.pur_id for m in await p.scan(msg("did:b"))]
     assert ("pur-004" in hits) is expected, (mt, hits)
+
+
+# ------------------------------------------------ protected rules (the floor)
+from ocp.ethics.pur import PROTECTED_PUR_IDS  # noqa: E402
+
+
+def _good_sig(entry_):
+    return "sig:" + entry_.pur_id
+
+
+def test_protected_ids_are_exactly_the_three_lethal_rules():
+    assert PROTECTED_PUR_IDS == {"pur-006", "pur-009", "pur-010"}
+
+
+@pytest.mark.parametrize("pid", sorted(PROTECTED_PUR_IDS))
+def test_protected_rule_cannot_be_downgraded_by_an_ordinary_signed_update(pid):
+    p = PUR(verifier=lambda issuer, b, s: True)  # the ordinary key accepts everything
+    p.load_defaults()
+    w = entry(99, pur_id=pid, severity="warn", ptype="lethal_capability_check", signature="x")
+    assert p.update(w) is False
+    assert p._patterns[pid].severity == "block"
+
+
+@pytest.mark.parametrize("pid", sorted(PROTECTED_PUR_IDS))
+def test_protected_rule_refused_even_with_insecure_allow_unsigned(pid):
+    p = PUR(insecure_allow_unsigned=True)
+    p.load_defaults()
+    assert p.update(entry(99, pur_id=pid, severity="warn", ptype="lethal_capability_check")) is False
+    assert p._patterns[pid].severity == "block"
+
+
+def test_protected_rule_updates_need_the_floor_verifier_and_a_signature():
+    calls = []
+
+    def floor(issuer, b, s):
+        calls.append(issuer)
+        return s == "floor-ok"
+
+    p = PUR(verifier=lambda i, b, s: True, protected_verifier=floor)
+    p.load_defaults()
+    bad = entry(98, pur_id="pur-009", severity="block", ptype="lethal_capability_check", signature="ordinary")
+    assert p.update(bad) is False
+    assert p.update(entry(98, pur_id="pur-009", severity="block", ptype="lethal_capability_check",
+                          signature="")) is False
+    good = entry(99, pur_id="pur-009", severity="block", ptype="lethal_capability_check", signature="floor-ok")
+    assert p.update(good) is True
+    assert p._patterns["pur-009"].version == 99 and calls
+
+
+def test_floor_key_does_not_open_ordinary_rules_and_ordinary_key_still_works():
+    p = PUR(verifier=lambda i, b, s: s == "ordinary", protected_verifier=lambda i, b, s: s == "floor")
+    p.load_defaults()
+    assert p.update(entry(5, pur_id="pur-001", signature="ordinary")) is True
+    assert p.update(entry(6, pur_id="pur-001", signature="floor")) is False
+
+
+def test_protected_verifier_that_raises_fails_closed():
+    def boom(*a):
+        raise RuntimeError("x")
+
+    p = PUR(verifier=lambda i, b, s: True, protected_verifier=boom)
+    p.load_defaults()
+    assert p.update(entry(99, pur_id="pur-010", signature="s")) is False
+
+
+@pytest.mark.asyncio
+async def test_protected_rule_async_path_is_floored_too():
+    async def ok(i, b, s):
+        return s == "floor"
+
+    async def anything(i, b, s):
+        return True
+
+    p = PUR(verifier=anything)
+    p.load_defaults()
+    assert await p.update_async(entry(99, pur_id="pur-006", severity="warn", signature="s")) is False
+    p2 = PUR(verifier=anything, protected_verifier=ok)
+    p2.load_defaults()
+    assert await p2.update_async(entry(99, pur_id="pur-006", signature="nope")) is False
+    assert await p2.update_async(entry(99, pur_id="pur-006", signature="floor")) is True
+    # no-verifier + insecure_allow_unsigned still cannot touch a protected rule
+    p3 = PUR(insecure_allow_unsigned=True)
+    p3.load_defaults()
+    assert await p3.update_async(entry(99, pur_id="pur-006", signature="")) is False

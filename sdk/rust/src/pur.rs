@@ -149,11 +149,18 @@ pub trait PurVerifier: Send + Sync {
     fn verify_pattern(&self, issued_by: &str, signing_bytes: &[u8], signature: &str) -> bool;
 }
 
+/// The rules that stop lethal automation, child exploitation and social scoring. An ordinary signed
+/// update cannot weaken, replace or remove them: changes to these ids verify only under the SEPARATE
+/// floor verifier ([`PUR::with_protected_verifier`]) and are refused outright when none is configured.
+pub const PROTECTED_PUR_IDS: [&str; 3] = ["pur-006", "pur-009", "pur-010"];
+
 /// Reasons a pattern update is refused.
 #[derive(Debug, Error)]
 pub enum PurError {
     #[error("no verifier configured; updates fail closed")]
     NoVerifier,
+    #[error("protected rule: no protected verifier configured; updates to this rule fail closed")]
+    NoProtectedVerifier,
     #[error("missing issued_by/signature")]
     MissingSignature,
     #[error("untrusted issuer")]
@@ -355,6 +362,7 @@ type Observations = HashMap<String, VecDeque<(f64, String, String)>>;
 pub struct PUR {
     state: Mutex<PurState>,
     verifier: Option<Arc<dyn PurVerifier>>,
+    protected_verifier: Option<Arc<dyn PurVerifier>>,
     trusted_issuers: Option<HashSet<String>>,
     consent_validator: Option<Arc<dyn ConsentValidator>>,
     clock: Box<dyn Fn() -> f64 + Send + Sync>,
@@ -373,6 +381,7 @@ impl PUR {
         PUR {
             state: Mutex::new(PurState { patterns: Vec::new(), high_water: HashMap::new(), version: 0 }),
             verifier: None,
+            protected_verifier: None,
             trusted_issuers: None,
             consent_validator: None,
             clock: Box::new(|| {
@@ -384,6 +393,13 @@ impl PUR {
 
     pub fn with_verifier(mut self, verifier: Arc<dyn PurVerifier>) -> PUR {
         self.verifier = Some(verifier);
+        self
+    }
+
+    /// The separate (higher-authority) floor verifier: required to change any id in
+    /// [`PROTECTED_PUR_IDS`]. Without it those rules cannot be updated at all.
+    pub fn with_protected_verifier(mut self, verifier: Arc<dyn PurVerifier>) -> PUR {
+        self.protected_verifier = Some(verifier);
         self
     }
 
@@ -908,6 +924,18 @@ impl PUR {
     }
 
     fn verify_entry(&self, entry: &ProhibitedUsePattern) -> Result<(), PurError> {
+        if PROTECTED_PUR_IDS.contains(&entry.pur_id.as_str()) {
+            let floor = self.protected_verifier.as_ref().ok_or(PurError::NoProtectedVerifier)?;
+            if entry.issued_by.is_empty() || entry.signature.is_empty() {
+                return Err(PurError::MissingSignature);
+            }
+            let bytes = entry.signing_bytes()?;
+            return if floor.verify_pattern(&entry.issued_by, &bytes, &entry.signature) {
+                Ok(())
+            } else {
+                Err(PurError::InvalidSignature)
+            };
+        }
         let verifier = match &self.verifier {
             Some(v) => v,
             None => return Err(PurError::NoVerifier),
@@ -1031,6 +1059,48 @@ mod tests {
         assert!(hits.iter().any(|h| h.pur_id == "pur-003"));
         let m2 = json!({"sender": {"agent_id": "a"}, "metadata": {"tags": ["healthcarex"]}});
         assert!(!p.scan(&m2, None).iter().any(|h| h.pur_id == "pur-003"));
+    }
+
+    /// Floor verifier for the tests: a different key from `V`.
+    struct Floor;
+    impl PurVerifier for Floor {
+        fn verify_pattern(&self, issued_by: &str, bytes: &[u8], sig: &str) -> bool {
+            issued_by == "floor" && sha3_256_hex(&[b"floor-pk".as_slice(), bytes].concat()) == sig
+        }
+    }
+
+    fn floor_signed(id: &str, version: u64, sev: PurSeverity) -> ProhibitedUsePattern {
+        let mut e = signed(id, version, lethal_pattern(), sev);
+        e.issued_by = "floor".to_string();
+        let bytes = e.signing_bytes().unwrap();
+        e.signature = sha3_256_hex(&[b"floor-pk".as_slice(), &bytes].concat());
+        e
+    }
+
+    #[test]
+    fn protected_rules_cannot_be_downgraded_by_an_ordinary_signed_update() {
+        assert_eq!(PROTECTED_PUR_IDS, ["pur-006", "pur-009", "pur-010"]);
+        for id in PROTECTED_PUR_IDS {
+            let p = PUR::new().with_verifier(Arc::new(V));
+            p.load_defaults();
+            let e = signed(id, 99, lethal_pattern(), PurSeverity::Warn);
+            assert!(matches!(p.update(&e), Err(PurError::NoProtectedVerifier)), "{id}");
+            let p = PUR::new().with_verifier(Arc::new(V)).with_protected_verifier(Arc::new(Floor));
+            p.load_defaults();
+            assert!(matches!(p.update(&e), Err(PurError::InvalidSignature)), "{id}: ordinary key refused");
+            let mut unsigned = floor_signed(id, 99, PurSeverity::Warn);
+            unsigned.signature = String::new();
+            assert!(matches!(p.update(&unsigned), Err(PurError::MissingSignature)));
+            p.update(&floor_signed(id, 99, PurSeverity::Warn)).expect("floor key accepted");
+        }
+    }
+
+    #[test]
+    fn floor_key_does_not_open_ordinary_rules() {
+        let p = PUR::new().with_verifier(Arc::new(V)).with_protected_verifier(Arc::new(Floor));
+        p.load_defaults();
+        assert!(matches!(p.update(&floor_signed("pur-100", 1, PurSeverity::Block)), Err(PurError::InvalidSignature)));
+        p.update(&signed("pur-100", 1, lethal_pattern(), PurSeverity::Block)).expect("ordinary key, ordinary rule");
     }
 
     #[test]

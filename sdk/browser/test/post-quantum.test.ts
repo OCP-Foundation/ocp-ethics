@@ -38,7 +38,7 @@ for (const [file, minCases] of VECTOR_FILES) {
     assert.ok(v.cases.length >= minCases, `${file} has ${v.cases.length} cases`);
     for (const c of v.cases) {
       const got = verifyHybrid(unhex(c.message_hex), c.signature, key, {
-        phase: c.phase, acceptLegacyEd25519: c.accept_legacy_ed25519,
+        phase: c.phase, acceptLegacyEd25519: c.accept_legacy_ed25519, pqOnly: c.pq_only === true,
       });
       assert.equal(got, c.expected, `${c.id}: ${c.description}`);
     }
@@ -133,7 +133,8 @@ test('tampering, stripping and wrong keys are rejected; phase 2 classical-only i
   };
   assert.equal(verifyHybrid(MSG, flip('postQuantumSignature'), publicKey), false);
   assert.equal(verifyHybrid(MSG, flip('classicalSignature'), publicKey, { phase: 1 }), false, 'phase 1 needs both halves');
-  assert.equal(verifyHybrid(MSG, flip('classicalSignature'), publicKey), true, 'default phase 3: the PQ half decides');
+  assert.equal(verifyHybrid(MSG, flip('classicalSignature'), publicKey), false, 'default phase 3: both halves are required');
+  assert.equal(verifyHybrid(MSG, flip('classicalSignature'), publicKey, { pqOnly: true }), true, 'explicit pqOnly opt-in');
   assert.equal(verifyHybrid(MSG, JSON.stringify({ ...wire, postQuantumSignature: '' }), publicKey), false, 'default: PQ stripped');
   const stripped = JSON.stringify({ ...wire, postQuantumSignature: '' });
   assert.equal(verifyHybrid(MSG, stripped, publicKey, { phase: 1 }), false);
@@ -141,7 +142,9 @@ test('tampering, stripping and wrong keys are rejected; phase 2 classical-only i
   assert.equal(verifyHybrid(MSG, stripped, publicKey, { phase: 2, acceptClassicalOnly: true }), true);
   assert.equal(verifyHybrid(MSG, flip('postQuantumSignature'), publicKey, { phase: 2, acceptClassicalOnly: true }), false,
     'a present-but-corrupt PQ half must never fall back to classical-only');
-  assert.equal(verifyHybrid(MSG, JSON.stringify({ ...wire, classicalSignature: '' }), publicKey, { phase: 3 }), true);
+  assert.equal(verifyHybrid(MSG, JSON.stringify({ ...wire, classicalSignature: '' }), publicKey, { phase: 3 }), false);
+  assert.equal(verifyHybrid(MSG, JSON.stringify({ ...wire, classicalSignature: '' }), publicKey, { phase: 3, pqOnly: true }), true);
+  assert.equal(verifyHybrid(MSG, JSON.stringify({ ...wire, postQuantumSignature: '' }), publicKey, { phase: 3, pqOnly: true }), false, 'pqOnly never rescues a missing PQ half');
 });
 
 test('legacy Ed25519 follows the phase policy', () => {
@@ -286,6 +289,6 @@ for (const [file] of VECTOR_FILES) {
     const key = keyOf(v);
     const p3 = v.cases.filter((c: any) => c.phase === 3 && c.accept_legacy_ed25519 === null);
     assert.ok(p3.length >= 1, 'no phase-3 cases');
-    for (const c of p3) assert.equal(verifyHybrid(unhex(c.message_hex), c.signature, key), c.expected, c.id);
+    for (const c of p3) assert.equal(verifyHybrid(unhex(c.message_hex), c.signature, key, { pqOnly: c.pq_only === true }), c.expected, c.id);
   });
 }

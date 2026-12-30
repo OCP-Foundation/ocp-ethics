@@ -8,7 +8,7 @@
 //!   [`crate::eal::Verifier`], so they plug into [`crate::eal::EAL`] and the consent manager unchanged.
 //! * A signature string is compact JSON with sorted keys and strict unpadded base64url fields
 //!   (type `OcpHybridSignature2026`), or a legacy bare-hex Ed25519 signature.
-//! * Verification follows the migration phase (0 classical, 1 both halves, 2 PQ half, 3 PQ only) and
+//! * Verification follows the migration phase (0 classical, 1 both halves, 2 PQ half, 3 strict = both halves) and
 //!   fails closed: malformed input returns `false` and never panics.
 //! * Ed25519 is checked with `verify_strict`, which rejects some signatures the other SDKs accept
 //!   (malleable / small-order encodings). That can only make this SDK stricter.
@@ -102,28 +102,33 @@ pub enum Phase {
     Hybrid = 1,
     /// The ML-DSA half must verify.
     PqRequired = 2,
-    /// The ML-DSA half must verify and legacy Ed25519-only signatures are rejected.
-    PqOnly = 3,
+    /// Strict: BOTH halves must verify and legacy Ed25519-only signatures are rejected
+    /// (ML-DSA alone is accepted only with the explicit `pq_only` opt-in).
+    Strict = 3,
 }
 
-/// What a verifier accepts. `Default` is strict: phase 3 (`PqOnly`), legacy Ed25519-only rejected.
+/// What a verifier accepts. `Default` is strict: phase 3 (`Strict`, both halves), legacy Ed25519-only rejected.
 #[derive(Debug, Clone, Copy)]
 pub struct HybridPolicy {
     pub phase: Phase,
     pub pq_algorithm: PqAlgorithm,
     /// Phase 2 only: accept a classical-only signature that carries NO PQ signature. Default false.
     pub accept_classical_only: bool,
-    /// Accept legacy bare-hex Ed25519 signatures. `None` = only while `phase < PqOnly`.
+    /// Accept legacy bare-hex Ed25519 signatures. `None` = only while `phase < Strict`.
     pub accept_legacy_ed25519: Option<bool>,
+    /// Phase 3 only, explicit opt-in: the ML-DSA half alone is enough and the Ed25519 half is not
+    /// checked. Default false. With it on, a break of ML-DSA alone lets forged signatures verify.
+    pub pq_only: bool,
 }
 
 impl Default for HybridPolicy {
     fn default() -> Self {
         HybridPolicy {
-            phase: Phase::PqOnly,
+            phase: Phase::Strict,
             pq_algorithm: PqAlgorithm::MlDsa65,
             accept_classical_only: false,
             accept_legacy_ed25519: None,
+            pq_only: false,
         }
     }
 }
@@ -374,7 +379,7 @@ pub fn verify_hybrid(
     let Some(h) = decode_hybrid_signature(signature) else {
         let allow = policy
             .accept_legacy_ed25519
-            .unwrap_or(policy.phase < Phase::PqOnly);
+            .unwrap_or(policy.phase < Phase::Strict);
         if !allow || !is_legacy_signature(signature) {
             return false;
         }
@@ -396,7 +401,7 @@ pub fn verify_hybrid(
     let c_ok = !h.classical_signature.is_empty()
         && ed_verify(&key.classical, message, &h.classical_signature);
     match policy.phase {
-        Phase::PqOnly => pq_ok,
+        Phase::Strict => pq_ok && (c_ok || policy.pq_only),
         Phase::PqRequired => {
             pq_ok || (policy.accept_classical_only && c_ok && h.post_quantum_signature.is_empty())
         }
@@ -419,7 +424,7 @@ pub fn sign_hybrid(message: &[u8], key: &HybridKeyPair, phase: Phase) -> Result<
         "postQuantumAlgorithm": key.algorithm.as_str(),
         "postQuantumSignature": URL_SAFE_NO_PAD.encode(&post_quantum),
         "signedAt": chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
-        "transitionMode": if phase >= Phase::PqOnly { "pq_only" } else { "hybrid" },
+        "transitionMode": if phase >= Phase::Strict { "strict" } else { "hybrid" },
         "type": HYBRID_TYPE,
     });
     // serde_json objects are BTreeMaps (sorted keys) unless `preserve_order` is enabled.

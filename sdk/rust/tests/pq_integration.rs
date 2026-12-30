@@ -191,7 +191,7 @@ fn mixed_legacy_then_hybrid_chain_follows_the_phase_policy() {
         "mixed chain verifies at phase 1"
     );
 
-    let phase3 = HybridVerifier::new(kp.public().clone(), HybridPolicy::with_phase(Phase::PqOnly));
+    let phase3 = HybridVerifier::new(kp.public().clone(), HybridPolicy::with_phase(Phase::Strict));
     assert!(
         verify_entries(&entries, Some(&phase3)).is_err(),
         "phase 3 rejects legacy entries"
@@ -200,7 +200,7 @@ fn mixed_legacy_then_hybrid_chain_follows_the_phase_policy() {
         kp.public().clone(),
         HybridPolicy {
             accept_legacy_ed25519: Some(true),
-            ..HybridPolicy::with_phase(Phase::PqOnly)
+            ..HybridPolicy::with_phase(Phase::Strict)
         },
     );
     assert!(
@@ -441,7 +441,7 @@ fn phase_three_refuses_a_legacy_ed25519_approval() {
         "legacy approval accepted while migrating"
     );
 
-    let p3 = hybrid(Phase::PqOnly);
+    let p3 = hybrid(Phase::Strict);
     let mut m = robotics_task("lg2");
     let mut a = approval(&TestKey(SECRET), &m, "human-1", &ts_in_seconds(-5));
     legacy_sign(&mut a);

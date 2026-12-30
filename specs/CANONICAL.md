@@ -107,11 +107,11 @@ requires an explicit, visible opt-in (a lower phase or an explicit legacy flag).
 | 0 | Ed25519 half valid | yes |
 | 1 | BOTH halves valid | yes |
 | 2 | ML-DSA half valid (Ed25519-only only if explicitly configured AND the PQ half is absent) | yes |
-| 3 | ML-DSA half valid | no |
+| 3 | BOTH halves valid (ML-DSA alone only with the explicit `pq_only` opt-in, which never rescues a missing or invalid PQ half) | no |
 
 A verifier MUST reject a hybrid signature whose `postQuantumAlgorithm` or `classicalAlgorithm`
 differs from the one it is configured for, and MUST NOT fall back to the classical half when a PQ
-signature is present but invalid. Legacy acceptance MAY be overridden by explicit policy.
+signature is present but invalid. Legacy acceptance MAY be overridden by explicit policy. The default phase-3 policy MUST require both halves; accepting the ML-DSA half alone MUST need an explicit, visible opt-in, because with it a break of ML-DSA alone lets forgeries verify. The `transitionMode` label is informational (`strict` for phase 3, `hybrid` otherwise) and is never used for verification.
 Conformance vectors: `sdk/test-vectors/hybrid_signature_vectors.json` (signed by Python) plus
 `hybrid_signature_vectors_typescript.json`, `hybrid_signature_vectors_rust.json` and `hybrid_signature_vectors_go.json`, which are signed by those SDKs and verified by the others.
 

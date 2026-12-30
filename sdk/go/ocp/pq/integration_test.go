@@ -212,11 +212,11 @@ func TestMixedLegacyThenHybridChainFollowsThePhasePolicy(t *testing.T) {
 	if _, err := ocp.VerifyEntries(entries, phase1, nil); err != nil {
 		t.Fatalf("mixed chain must verify at phase 1: %v", err)
 	}
-	if _, err := ocp.VerifyEntries(entries, NewVerifier(key.Public(), Policy{Phase: PhasePQOnly}), nil); err == nil {
+	if _, err := ocp.VerifyEntries(entries, NewVerifier(key.Public(), Policy{Phase: PhaseStrict}), nil); err == nil {
 		t.Error("phase 3 must reject legacy entries")
 	}
 	yes := true
-	archive := NewVerifier(key.Public(), Policy{Phase: PhasePQOnly, AcceptLegacyEd25519: &yes})
+	archive := NewVerifier(key.Public(), Policy{Phase: PhaseStrict, AcceptLegacyEd25519: &yes})
 	if _, err := ocp.VerifyEntries(entries, archive, nil); err != nil {
 		t.Errorf("archive verifier must read history at phase 3: %v", err)
 	}
@@ -399,7 +399,7 @@ func TestPhaseThreeRefusesALegacyEd25519Approval(t *testing.T) {
 	if r := p1.evl.Validate(m); r.Status != "PASS" {
 		t.Fatalf("legacy approval must be accepted while migrating: %+v", r)
 	}
-	p3 := newEnv(t, Policy{Phase: PhasePQOnly})
+	p3 := newEnv(t, Policy{Phase: PhaseStrict})
 	m = physicalTask("lg2")
 	ethicsOf(m)["human_approval"] = approval(t, m, legacy, nil)
 	if r := p3.evl.Validate(m); r.Status != "REJECT" || r.Code != ocp.EVL008 {

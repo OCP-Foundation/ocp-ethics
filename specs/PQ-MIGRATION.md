@@ -68,7 +68,7 @@ Advance only when all of the following hold:
 `PostQuantumSuite.create(phase=2, keypair=suite.keypair)` reuses the same identity. It rejects a hybrid signature whose PQ
 half is missing or invalid. It still accepts legacy-form signatures, so it mainly protects against stripping attacks.
 
-### 5. Phase 3: reject legacy (the default)
+### 5. Phase 3: reject legacy, require both halves (the default)
 
 ```python
 suite = PostQuantumSuite.create(keypair=suite.keypair)   # phase 3 is the default
@@ -115,8 +115,8 @@ legacy history.
 - **A signing key may be compromised:** `registry.revoke(key_id, at=now, compromised=True)`, rotate, republish the DID
   document. Compromised keys are rejected for all times unless a verifier opts in with independent evidence.
 - **ML-DSA is found weak:** at phase 1 (both halves required) the Ed25519 half still protects against non-quantum attackers while you
-  rotate to another algorithm. At phase 2 and 3 (the default) the verifier checks ONLY the ML-DSA half, so a break of ML-DSA means
-  forgeries verify; move verifiers to phase 1 immediately while you rotate. Moving to a different PQ algorithm needs a new `signing_algorithm`; there is no automatic fallback
+  rotate to another algorithm. At phase 3 (the default) the verifier ALSO requires both halves, so a break of ML-DSA alone does not let forgeries verify. Only phase 2 and the explicit `pq_only=True` opt-in check just the ML-DSA half; if you use either, a break of ML-DSA means
+  forgeries verify, so move verifiers back to phase 3 without `pq_only` (or phase 1) immediately while you rotate. Moving to a different PQ algorithm needs a new `signing_algorithm`; there is no automatic fallback
   (the default `fallback_signing` setting, SLH-DSA, is not supported by the current backend).
 
 ## What this does not cover

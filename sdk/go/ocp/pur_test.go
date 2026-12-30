@@ -335,7 +335,7 @@ func TestPURUpdate(t *testing.T) {
 		{"valid signed update", testPURVerifier, nil,
 			func() *ProhibitedUsePattern { return signedPattern("pur-100", 1, nil) }, false},
 		{"valid update of existing pattern", testPURVerifier, nil,
-			func() *ProhibitedUsePattern { return signedPattern("pur-006", 2, nil) }, false},
+			func() *ProhibitedUsePattern { return signedPattern("pur-005", 2, nil) }, false},
 		{"nil verifier fails closed", nil, nil,
 			func() *ProhibitedUsePattern { return signedPattern("pur-100", 1, nil) }, true},
 		{"unsigned update", testPURVerifier, nil,
@@ -605,5 +605,74 @@ func TestPURScanFailsClosedOnBadPatternData(t *testing.T) {
 	}()
 	if len(got) != 2 {
 		t.Fatalf("bad patterns must fail closed (match), got %v", got)
+	}
+}
+
+// ---- protected rules (the floor) ----
+
+func floorMAC(b []byte) string { return "floor:" + testMAC(b) }
+
+var testFloorVerifier = PURVerifierFunc(func(issuedBy string, data []byte, signature string) bool {
+	return issuedBy == "did:ocp:test:floor" && signature == floorMAC(data)
+})
+
+func floorSigned(id string, version int, mutate func(*ProhibitedUsePattern)) *ProhibitedUsePattern {
+	e := signedPattern(id, version, func(e *ProhibitedUsePattern) {
+		e.IssuedBy = "did:ocp:test:floor"
+		if mutate != nil {
+			mutate(e)
+		}
+	})
+	b, _ := e.SigningBytes()
+	e.Signature = floorMAC(b)
+	return e
+}
+
+func TestPURProtectedRules(t *testing.T) {
+	if len(ProtectedPURIDs) != 3 {
+		t.Fatalf("protected ids = %v", ProtectedPURIDs)
+	}
+	for _, id := range []string{"pur-006", "pur-009", "pur-010"} {
+		warn := func(e *ProhibitedUsePattern) { e.Severity = "warn" }
+		// ordinary key, no floor configured: refused
+		p := NewPUR(testPURVerifier)
+		p.LoadDefaults()
+		if err := p.Update(signedPattern(id, 99, warn)); err == nil {
+			t.Fatalf("%s: ordinary signed update downgraded a protected rule", id)
+		}
+		if p.patterns[id].Severity != "block" {
+			t.Fatalf("%s changed", id)
+		}
+		// floor configured: the ordinary key still cannot, an unsigned one cannot, the floor key can
+		p.SetProtectedVerifier(testFloorVerifier)
+		if err := p.Update(signedPattern(id, 99, warn)); err == nil {
+			t.Fatalf("%s: ordinary key accepted under the floor", id)
+		}
+		unsigned := floorSigned(id, 99, warn)
+		unsigned.Signature = ""
+		if err := p.Update(unsigned); err == nil {
+			t.Fatalf("%s: unsigned accepted", id)
+		}
+		if err := p.Update(floorSigned(id, 99, warn)); err != nil {
+			t.Fatalf("%s: floor key refused: %v", id, err)
+		}
+		// nil ordinary verifier does not matter for the floor path, and trusted issuers do not gate it
+		q := NewPUR(nil)
+		q.SetProtectedVerifier(testFloorVerifier)
+		q.SetTrustedIssuers([]string{"did:ocp:test:eab"})
+		q.LoadDefaults()
+		if err := q.Update(floorSigned(id, 99, warn)); err != nil {
+			t.Fatalf("%s: floor path blocked by ordinary settings: %v", id, err)
+		}
+	}
+	// the floor key does not open ordinary rules
+	p := NewPUR(testPURVerifier)
+	p.SetProtectedVerifier(testFloorVerifier)
+	p.LoadDefaults()
+	if err := p.Update(floorSigned("pur-100", 1, nil)); err == nil {
+		t.Fatal("floor key accepted for an ordinary rule")
+	}
+	if err := p.Update(signedPattern("pur-100", 1, nil)); err != nil {
+		t.Fatalf("ordinary key, ordinary rule: %v", err)
 	}
 }

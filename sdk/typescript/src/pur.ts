@@ -81,8 +81,18 @@ export function purSigningBytes(e: PUREntry): Uint8Array {
 export type PURVerifier = (issuedBy: string, signingBytes: Uint8Array, signature: string) => boolean | Promise<boolean>;
 export type ConsentValidator = (tokens: unknown[], domain: string) => boolean | Promise<boolean>;
 
+/**
+ * The rules that stop lethal automation, child exploitation and social scoring. An ordinary signed update
+ * cannot weaken, replace or remove them: changes to these ids verify only under `protectedVerifier`, a
+ * SEPARATE (higher-authority) key, and are refused outright when none is configured, even with
+ * `insecureAllowUnsigned`.
+ */
+export const PROTECTED_PUR_IDS: ReadonlySet<string> = new Set(['pur-006', 'pur-009', 'pur-010']);
+
 export interface PUROptions {
   verifier?: PURVerifier;
+  /** Separate floor key: required to change any id in `PROTECTED_PUR_IDS`. */
+  protectedVerifier?: PURVerifier;
   /** TEST ONLY: accept unsigned updates. */
   insecureAllowUnsigned?: boolean;
   trustedIssuers?: Iterable<string>;
@@ -178,6 +188,7 @@ export class PUR {
   private versionNo = 0;
   private highWater = new Map<string, number>();
   private readonly verifier?: PURVerifier;
+  private readonly protectedVerifier?: PURVerifier;
   private readonly insecureAllowUnsigned: boolean;
   private readonly trustedIssuers: Set<string> | null;
   private readonly consentValidator?: ConsentValidator;
@@ -186,6 +197,7 @@ export class PUR {
 
   constructor(options: PUROptions = {}) {
     this.verifier = options.verifier;
+    this.protectedVerifier = options.protectedVerifier;
     this.insecureAllowUnsigned = options.insecureAllowUnsigned ?? false;
     this.trustedIssuers = options.trustedIssuers ? new Set(options.trustedIssuers) : null;
     this.consentValidator = options.consentValidator;
@@ -486,6 +498,12 @@ export class PUR {
     return null;
   }
 
+  private protectedPrecheck(entry: PUREntry): string | null {
+    if (!this.protectedVerifier) return 'protected rule: no protectedVerifier configured';
+    if (!entry.issuedBy || !entry.signature) return 'protected rule: missing issued_by/signature';
+    return null;
+  }
+
   private static snapshot(entry: PUREntry): PUREntry | null {
     try {
       return deepCopy(entry);
@@ -512,8 +530,21 @@ export class PUR {
     // longer mutate what was checked/verified between verification and install.
     const entry = PUR.snapshot(input);
     if (!entry) { console.warn('PUR update rejected: entry is not cloneable data'); return false; }
-    let reason = this.checkStructure(entry) ?? this.preVerify(entry);
-    if (!reason) {
+    const isProtected = PROTECTED_PUR_IDS.has(entry.purId);
+    let reason = this.checkStructure(entry) ?? (isProtected ? this.protectedPrecheck(entry) : this.preVerify(entry));
+    if (!reason && isProtected) {
+      try {
+        const res = this.protectedVerifier!(entry.issuedBy!, purSigningBytes(entry), entry.signature!);
+        if (typeof (res as Promise<boolean>)?.then === 'function') {
+          (res as Promise<boolean>).catch(() => undefined);
+          reason = 'async verifier requires updateAsync';
+        } else if (!res) {
+          reason = 'protected rule: invalid signature';
+        }
+      } catch {
+        reason = 'protected rule: verifier error';
+      }
+    } else if (!reason) {
       if (this.verifier && entry.issuedBy && entry.signature) {
         try {
           const res = this.verifier(entry.issuedBy, purSigningBytes(entry), entry.signature);
@@ -542,8 +573,16 @@ export class PUR {
   async updateAsync(input: PUREntry): Promise<boolean> {
     const entry = PUR.snapshot(input);
     if (!entry) { console.warn('PUR update rejected: entry is not cloneable data'); return false; }
-    let reason = this.checkStructure(entry) ?? this.preVerify(entry);
-    if (!reason) {
+    const isProtected = PROTECTED_PUR_IDS.has(entry.purId);
+    let reason = this.checkStructure(entry) ?? (isProtected ? this.protectedPrecheck(entry) : this.preVerify(entry));
+    if (!reason && isProtected) {
+      try {
+        reason = (await this.protectedVerifier!(entry.issuedBy!, purSigningBytes(entry), entry.signature!))
+          ? null : 'protected rule: invalid signature';
+      } catch {
+        reason = 'protected rule: invalid signature';
+      }
+    } else if (!reason) {
       if (this.verifier && entry.issuedBy && entry.signature) {
         try {
           reason = (await this.verifier(entry.issuedBy, purSigningBytes(entry), entry.signature)) ? null : 'invalid signature';

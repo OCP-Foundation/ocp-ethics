@@ -138,6 +138,13 @@ def _has_nonfinite(obj) -> bool:
     return False
 
 
+# The three rules that stop lethal automation, child exploitation and social scoring. A validly signed
+# ordinary update must not be able to weaken, replace or remove them: changes to these ids are accepted
+# only when they verify under a SEPARATE ``protected_verifier`` (the floor key). With none configured they
+# are refused outright, even with ``insecure_allow_unsigned=True``.
+PROTECTED_PUR_IDS = frozenset({"pur-006", "pur-009", "pur-010"})
+
+
 class PUR:
     """
     Prohibited Use Registry — pattern matching engine.
@@ -150,18 +157,21 @@ class PUR:
     ``verifier``: fn(issued_by, signing_bytes, signature) -> bool for ``update``.
         With no verifier, updates fail closed unless ``insecure_allow_unsigned=True``
         (tests only). ``trusted_issuers`` optionally restricts ``issued_by``.
+    ``protected_verifier``: same signature as ``verifier`` but a separate (higher-authority) key. Required
+        to change any id in ``PROTECTED_PUR_IDS``; without it those ids cannot be updated at all.
     ``consent_validator``: async fn(tokens, domain) -> bool used by the
         consent-dependent patterns; with none, tokens are never considered valid.
     """
 
     def __init__(self, verifier: Callable | None = None, *,
                  insecure_allow_unsigned: bool = False,
-                 trusted_issuers=None, consent_validator=None,
+                 trusted_issuers=None, consent_validator=None, protected_verifier: Callable | None = None,
                  clock: Callable[[], float] = time.time):
         self._patterns: dict[str, ProhibitedUsePattern] = {}
         self._version = 0
         self._high_water: dict[str, int] = {}
         self.verifier = verifier
+        self.protected_verifier = protected_verifier
         self.insecure_allow_unsigned = insecure_allow_unsigned
         self.trusted_issuers = set(trusted_issuers) if trusted_issuers else None
         self.consent_validator = consent_validator
@@ -480,6 +490,28 @@ class PUR:
             return "no verifier configured"
         return None
 
+    def _verify_protected(self, entry: ProhibitedUsePattern):
+        """Floor check for ``PROTECTED_PUR_IDS`` (sync verifier). Returns None if acceptable."""
+        reason = self._protected_precheck(entry)
+        if reason:
+            return reason
+        try:
+            res = self.protected_verifier(entry.issued_by, entry.signing_bytes(), entry.signature)
+        except Exception:
+            return "protected rule: verifier error"
+        if inspect.isawaitable(res):
+            if inspect.iscoroutine(res):
+                res.close()
+            return "async verifier requires update_async"
+        return None if res else "protected rule: invalid signature"
+
+    def _protected_precheck(self, entry: ProhibitedUsePattern):
+        if self.protected_verifier is None:
+            return "protected rule: no protected_verifier configured"
+        if not entry.issued_by or not entry.signature:
+            return "protected rule: missing issued_by/signature"
+        return None
+
     def _check_structure(self, entry: ProhibitedUsePattern):
         if not isinstance(entry, ProhibitedUsePattern) or not isinstance(entry.pur_id, str) \
                 or not entry.pur_id:
@@ -516,7 +548,10 @@ class PUR:
             entry = copy.deepcopy(entry)  # later caller mutation must not affect us
         except Exception:
             return False
-        reason = self._check_structure(entry) or self._verify_entry(entry)
+        reason = self._check_structure(entry)
+        if not reason:
+            reason = (self._verify_protected(entry) if entry.pur_id in PROTECTED_PUR_IDS
+                      else self._verify_entry(entry))
         if reason:
             logger.warning("PUR update %s rejected: %s", getattr(entry, "pur_id", "?"), reason)
             return False
@@ -530,7 +565,16 @@ class PUR:
         except Exception:
             return False
         reason = self._check_structure(entry)
-        if not reason and self.verifier is not None and entry.issued_by and entry.signature:
+        if not reason and entry.pur_id in PROTECTED_PUR_IDS:
+            reason = self._protected_precheck(entry)
+            if not reason:
+                try:
+                    ok = await _call(self.protected_verifier, entry.issued_by,
+                                     entry.signing_bytes(), entry.signature)
+                except Exception:
+                    ok = False
+                reason = None if ok else "protected rule: invalid signature"
+        elif not reason and self.verifier is not None and entry.issued_by and entry.signature:
             if self.trusted_issuers is not None and entry.issued_by not in self.trusted_issuers:
                 reason = "untrusted issuer"
             else:

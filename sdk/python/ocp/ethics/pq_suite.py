@@ -44,11 +44,14 @@ class PostQuantumSuite:
     @classmethod
     def create(cls, *, phase: int = 3, pq_algorithm: PQAlgorithm = PQAlgorithm.ML_DSA_65,
                require_pq_after: str = "", provider: Optional[PQCryptoProvider] = None,
-               keypair: Optional[HybridKeyPair] = None) -> "PostQuantumSuite":
+               keypair: Optional[HybridKeyPair] = None, pq_only: bool = False) -> "PostQuantumSuite":
         """Create a suite (generating a key pair unless one is supplied).
 
-        ``phase``: 3 = PQ required, legacy Ed25519-only rejected (default); 2 = PQ required; 1 = both
+        ``phase``: 3 = strict (default): BOTH signatures must verify and legacy Ed25519-only is rejected;
+        2 = ML-DSA half required, legacy still accepted (explicit opt-in, logs a warning); 1 = both
         signatures required, legacy Ed25519-only still accepted (explicit opt-in, logs a warning). Phase 0 (classical only) is refused: it is not post-quantum.
+        ``pq_only``: explicit opt-in (phase 3 only): the ML-DSA half alone is enough, the Ed25519 half is not
+        checked. Off by default: with it on, a break of ML-DSA alone lets forgeries verify.
         ``require_pq_after``: ISO-8601 deadline after which the effective phase is forced to 3.
         ``provider``: defaults to the real ML-DSA provider; supply another only deliberately.
         """
@@ -58,7 +61,8 @@ class PostQuantumSuite:
             raise ValueError(f"unsupported signing algorithm {pq_algorithm!r}; use one of "
                              f"{[a.value for a in _SIGNING_ALGS]}")
         provider = provider or CryptographyPQProvider()
-        cfg = PQMigrationConfig(phase=phase, signing_algorithm=pq_algorithm, require_pq_after=require_pq_after)
+        cfg = PQMigrationConfig(phase=phase, signing_algorithm=pq_algorithm, require_pq_after=require_pq_after,
+                                pq_only=pq_only)
         signer = HybridSigner(cfg, provider)
         if keypair is None:
             keypair = signer.generate_keypair()
@@ -92,9 +96,23 @@ class PostQuantumSuite:
         from ocp.ethics import ConsentManager
         return ConsentManager(verifier=self.consent_verifier, **kwargs)
 
-    def pur(self, issuer: str, **kwargs):
-        """A PUR that accepts updates signed by this suite's key as ``issuer``."""
+    def pur(self, issuer: str, *, floor_issuer: Optional[str] = None,
+            floor_key: Optional[HybridKeyPair] = None, **kwargs):
+        """A PUR that accepts updates signed by this suite's key as ``issuer``.
+
+        The protected rules (``PROTECTED_PUR_IDS``: pur-006, pur-009, pur-010) are NOT changeable with that key.
+        Pass ``floor_issuer`` and the SEPARATE ``floor_key`` (public half is enough) to allow updates to them
+        under a higher-authority key; without it they cannot be updated at all. Using this suite's own key as
+        the floor key is refused, because it would defeat the separation.
+        """
         from ocp.ethics import PUR
+        if (floor_issuer is None) != (floor_key is None):
+            raise ValueError("floor_issuer and floor_key must be given together")
+        if floor_key is not None:
+            if (floor_key.classical_public_key == self.keypair.classical_public_key
+                    or floor_key.pq_public_key == self.keypair.pq_public_key):
+                raise ValueError("the floor key must be a different key from the suite's signing key")
+            kwargs["protected_verifier"] = hybrid_pur_verifier(self.signer, {floor_issuer: floor_key.public_only()})
         return PUR(verifier=hybrid_pur_verifier(self.signer, {issuer: self.keypair.public_only()}), **kwargs)
 
     def approval_verifier(self, approvers) -> Callable[[bytes, str, str], bool]:
@@ -135,6 +153,9 @@ class PostQuantumSuite:
             # True only when a signature must carry a valid PQ half to be accepted at all (phase 3).
             # Below that, hybrid signatures still need their PQ half, but classical-only ones pass.
             "pq_required": eff >= 3,
+            # True when a signature must have BOTH halves valid (phase 3 without the explicit pq_only opt-in).
+            "requires_both_halves": eff >= 3 and not cfg.pq_only,
+            "pq_only": bool(cfg.pq_only),
             "signature_bytes": 64 + KEY_SIZES[alg]["sig"],
             "public_key_bytes": 32 + KEY_SIZES[alg]["pk"],
             "provider": type(self.signer.provider).__name__,
@@ -149,5 +170,8 @@ class PostQuantumSuite:
         if d["legacy_ed25519_accepted"]:
             out.append("legacy Ed25519-only signatures are still accepted (phase < 3): "
                        "a forged classical signature would verify; move to phase 3 to reject them")
+        if d["pq_only"]:
+            out.append("pq_only is ON: the Ed25519 half is not checked, so a break of ML-DSA alone would let "
+                       "forged signatures verify (the strict default requires both halves)")
         out.append("transport security (TLS) is outside this suite and is not post-quantum")
         return out
